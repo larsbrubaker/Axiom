@@ -12,8 +12,9 @@ README.md says how to run it and what each crate is. The design and its open que
 - **The feel is the original's.** `flight` and `grapple` carry Hailey's own constants (100 of its units
   are a metre). Change one only on purpose, and say so where it is.
 - **The original is reference only.** It is an archive on Lars's external drive: never write, build or
-  run anything there. Its libraries, SDKs and binaries never come here, and nothing of it is published
-  before Lars says so. This repo is private for the same reason.
+  run anything there. Its libraries, SDKs and binaries never come here. **This repo is public**: ask
+  Lars before any more of the original (art, sound, story) goes in. What is here of it is one
+  cavern's layout and the numbers that make it fly as it did.
 - **Look at it by playing it.** `axiom-mcp` flies every ship and pictures any tick. Check a change
   to the look or the feel there, not by reading code.
 - **Everything must run on a phone's WebGL2** (`?webgl`). The look is `gfg-toy`'s: improve it
