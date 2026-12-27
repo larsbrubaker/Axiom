@@ -118,13 +118,7 @@ impl Controller {
         for bytes in self.pad.as_mut().map_or(Vec::new(), |p| p.poll(now)) {
             self.foreign |= ToPad::is_foreign(&bytes);
             match ToPad::read(&bytes) {
-                Some(ToPad::Face(f)) => {
-                    if f.round != self.face.round {
-                        // Level is however the phone is held as each game begins.
-                        self.steering.let_go();
-                    }
-                    self.face = f;
-                }
+                Some(ToPad::Face(f)) => self.hear(f),
                 Some(ToPad::Felt(tone)) => {
                     if let Some(word) = self.says(tone) {
                         self.word = Some((word, 0.0));
@@ -167,6 +161,20 @@ impl Controller {
             }
         }
         heard
+    }
+
+    /// Takes in how the game says it is going.
+    fn hear(&mut self, face: Face) {
+        let begins = face.round != self.face.round;
+        if begins {
+            // Level is however the phone is held as each game begins.
+            self.steering.let_go();
+        }
+        if begins || face.stage == Stage::Play {
+            // Left open, the missions would be back under the thumbs as the game ends.
+            self.missions = false;
+        }
+        self.face = face;
     }
 
     /// The word for something that happened, if it is worth one.
@@ -326,10 +334,7 @@ impl Controller {
     /// Whether every mission is there to pick from: only between games down the mine.
     fn is_choosing(&self) -> bool {
         let mine = self.face.mode.mission().is_some() && self.face.ship.is_some();
-        self.missions
-            && mine
-            && self.face.stage != Stage::Play
-            && (self.trouble().is_none() || self.is_untilted())
+        self.missions && mine && self.face.stage != Stage::Play && self.cut_off().is_none()
     }
 
     /// Every mission by its number, and the way back.
@@ -384,10 +389,13 @@ impl Controller {
         all
     }
 
-    /// Why this phone is not flying a ship, and what to do about it.
-    fn trouble(&self) -> Option<(&'static str, &'static str)> {
-        let state = self.pad.as_ref().map_or(State::Open, Pad::state);
-        Some(match state {
+    fn state(&self) -> State {
+        self.pad.as_ref().map_or(State::Open, Pad::state)
+    }
+
+    /// Why this phone and the game can't hear each other, and what to do about it.
+    fn cut_off(&self) -> Option<(&'static str, &'static str)> {
+        Some(match self.state() {
             State::Elsewhere => ("This player moved", "The game is open in another tab"),
             State::Full => ("Every seat is taken", "Load the page again to retry"),
             State::Taken => ("That game has gone", "Scan the code on the big screen"),
@@ -396,14 +404,21 @@ impl Controller {
             State::Opening => ("Finding the game...", "Check that you are online"),
             State::Open if self.foreign => ("Another version", "Load the page again on both"),
             State::Open if !self.is_heard() => ("Waiting for the big screen", "Is it still open?"),
-            State::Open if self.is_untilted() => {
-                ("Tap once for tilt", "Allow motion if the phone asks")
-            }
-            State::Open if self.face.stage != Stage::Lobby && self.face.ship.is_none() => {
-                ("You fly next", "Watch this one")
-            }
             State::Open => return None,
         })
+    }
+
+    /// Why this phone is not flying a ship, and what to do about it.
+    fn trouble(&self) -> Option<(&'static str, &'static str)> {
+        let waits = self.face.stage != Stage::Lobby && self.face.ship.is_none();
+        match self.cut_off() {
+            Some(why) => Some(why),
+            None if self.state() != State::Open => None,
+            None if self.is_untilted() => {
+                Some(("Tap once for tilt", "Allow motion if the phone asks"))
+            }
+            None => waits.then_some(("You fly next", "Watch this one")),
+        }
     }
 
     /// What `console` draws.
@@ -534,6 +549,44 @@ mod tests {
             for steer in [Steer::Swipe, Steer::Tilt] {
                 pick(stage, steer);
             }
+        }
+    }
+
+    #[test]
+    fn missions_left_open_are_gone_when_the_game_ends() {
+        let at = |stage, round| Face {
+            mode: Mode::Mine(0),
+            stage,
+            round,
+            ship: Some(0),
+            ..Face::default()
+        };
+        // Somebody else starts one; the second time this phone hears only that it is over.
+        for heard in [&[Stage::Play, Stage::Over][..], &[Stage::Over][..]] {
+            let mut phone = Controller::told(at(Stage::Lobby, 1), Some(Steer::Swipe));
+            phone.press(Press::Missions);
+            phone.hear(at(Stage::Lobby, 1));
+            assert!(phone.is_choosing(), "hearing nothing new closes nothing");
+            for stage in heard {
+                phone.hear(at(*stage, 2));
+                assert!(!phone.is_choosing(), "{stage:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn missions_never_hide_that_the_game_is_out_of_reach() {
+        let face = Face {
+            mode: Mode::Mine(0),
+            ship: Some(0),
+            ..Face::default()
+        };
+        for steer in [Steer::Swipe, Steer::Tilt] {
+            let mut phone = Controller::told(face, Some(steer));
+            phone.press(Press::Missions);
+            assert!(phone.is_choosing());
+            phone.foreign = true;
+            assert!(!phone.is_choosing() && phone.trouble().is_some());
         }
     }
 
