@@ -11,15 +11,21 @@ use agg_gui::geometry::{Point, Rect};
 use agg_gui::text::Font;
 use agg_gui::widget::Widget;
 use agg_gui::{Color, Size};
+use gfg_drive::Steer;
 use gfg_toy::{paint_toys, ToyRenderer, View};
 use glam::Vec2;
 
+use crate::board::Room;
+use crate::console::Console;
+use crate::controller::Controller;
 use crate::hands::Finger;
+use crate::heard::{Heard, Tone};
 use crate::hud;
 use crate::look;
 use crate::parts::Parts;
+use crate::party::Party;
 use crate::run::{Action, Session};
-use crate::sim;
+use crate::wire::Stage;
 
 /// The mouse's button, among the fingers.
 const MOUSE: u64 = u64::MAX;
@@ -27,6 +33,12 @@ const MOUSE: u64 = u64::MAX;
 #[derive(Default)]
 pub struct State {
     pub session: Session,
+    /// The room phones join, on a screen worth sharing.
+    party: Option<Party>,
+    /// This is not the game but a phone steering one: `session` is idle.
+    pub controller: Option<Controller>,
+    /// Seconds since the page or window opened.
+    now: f64,
     size: Vec2,
     mouse: Option<Vec2>,
     /// Fingers that came down on a button: they fly nothing until they lift.
@@ -43,8 +55,22 @@ impl State {
         }))
     }
 
-    /// Runs on by a frame of `dt` seconds, and says what happened.
-    pub fn advance(&mut self, dt: f32) -> Vec<sim::Event> {
+    /// Opens a room for phones on the site at `origin`, where this game's page is at `path`.
+    pub fn invite(&mut self, origin: &str, path: &str) {
+        self.party = Party::open(origin, path);
+    }
+
+    /// Whether whoever is here steers by leaning.
+    pub fn wants_tilt(&self) -> bool {
+        match &self.controller {
+            Some(c) => c.wants_tilt(),
+            None => self.session.hands.picked && self.session.hands.steer() == Steer::Tilt,
+        }
+    }
+
+    /// Runs on by a frame of `dt` seconds, and says what should be heard.
+    pub fn advance(&mut self, dt: f32) -> Heard {
+        self.now += f64::from(dt);
         let mut fingers: Vec<Finger> = agg_gui::touch_points::active()
             .iter()
             .map(|t| Finger {
@@ -58,16 +84,47 @@ impl State {
         }
         self.spent.retain(|id| fingers.iter().any(|f| f.id == *id));
         fingers.retain(|f| !self.spent.contains(&f.id));
-        self.session.advance(dt, &fingers, self.size)
+        if let Some(controller) = &mut self.controller {
+            let tilt = agg_gui::tilt::reading();
+            return controller.advance(dt, self.now, &fingers, tilt, self.size);
+        }
+        if touched() && !self.session.hands.picked {
+            // Nobody is made to steer in a way they did not pick.
+            fingers.clear();
+        }
+        let round = self.session.round;
+        if let Some(party) = &mut self.party {
+            party.listen(&mut self.session, self.now);
+        }
+        let events = self.session.advance(dt, &fingers, self.size);
+        if let Some(party) = &mut self.party {
+            party.tell(&self.session, &events, self.now);
+        }
+        let mut heard = Heard::of(&self.session, &events);
+        if self.session.round != round {
+            heard.tones.push(Tone::Go);
+        }
+        heard
     }
 
     /// A left press: the mouse's, or a touch agg-gui passes on as one.
     fn pressed(&mut self, at: Vec2) {
         self.mouse = Some(at);
-        let all = hud::buttons(&self.session, self.size);
-        let Some(button) = all.iter().find(|b| b.holds(at)) else {
-            return;
+        let taken = match &mut self.controller {
+            Some(c) => {
+                let all = c.buttons(self.size);
+                let press = all.iter().find(|b| b.holds(at)).map(|b| b.action);
+                press.map(|p| c.press(p)).is_some()
+            }
+            None => {
+                let all = hud::buttons(&self.session, self.size, self.room());
+                let action = all.iter().find(|b| b.holds(at)).map(|b| b.action);
+                action.map(|a| self.session.act(a)).is_some()
+            }
         };
+        if !taken {
+            return;
+        }
         self.spent.push(MOUSE);
         let near = |t: &&agg_gui::touch_points::TouchPoint| vec(t.pos).distance(at) < 2.0;
         self.spent.extend(
@@ -76,17 +133,25 @@ impl State {
                 .filter(near)
                 .map(|t| t.id),
         );
-        self.session.act(button.action);
+    }
+
+    fn room(&self) -> Room<'_> {
+        Room {
+            touch: touched(),
+            party: self.party.as_ref(),
+        }
     }
 
     fn key(&mut self, key: &Key) {
         let offered = |s: &State, a: Action| {
-            hud::buttons(&s.session, s.size)
+            hud::buttons(&s.session, s.size, s.room())
                 .iter()
                 .any(|b| b.action == a)
         };
         match key {
-            Key::Char('r' | 'R') => self.session.act(Action::Again),
+            Key::Char('r' | 'R') if self.session.stage() != Stage::Lobby => {
+                self.session.act(Action::Again)
+            }
             Key::Enter if offered(self, Action::Again) => self.session.act(Action::Again),
             Key::Char('b' | 'B') if offered(self, Action::Bots) => self.session.act(Action::Bots),
             Key::Char('p' | 'P') if offered(self, Action::People) => {
@@ -108,11 +173,17 @@ fn vec(p: Point) -> Vec2 {
 /// Titan One: licence beside it.
 const FONT: &[u8] = include_bytes!("../assets/TitanOne.ttf");
 
+/// What there is to draw: the game, or a phone's console.
+enum Scene {
+    Arena(Box<Parts>),
+    Console(Console),
+}
+
 pub struct ArenaView {
     bounds: Rect,
     children: Vec<Box<dyn Widget>>,
     state: Shared,
-    set: Parts,
+    scene: Scene,
     renderer: Rc<RefCell<ToyRenderer>>,
     font: Arc<Font>,
 }
@@ -120,13 +191,19 @@ pub struct ArenaView {
 impl ArenaView {
     pub fn new(state: Shared) -> ArenaView {
         let mut renderer = ToyRenderer::new();
-        let set = Parts::new(&state.borrow().session.arena, &mut renderer);
+        let scene = match state.borrow().controller {
+            Some(_) => Scene::Console(Console::new(&mut renderer)),
+            None => {
+                let parts = Parts::new(&state.borrow().session.arena, &mut renderer);
+                Scene::Arena(Box::new(parts))
+            }
+        };
         let font = Font::from_slice(FONT).unwrap_or_else(|_| agg_gui::fonts::standard_ui_font());
         ArenaView {
             bounds: Rect::default(),
             children: Vec::new(),
             state,
-            set,
+            scene,
             renderer: Rc::new(RefCell::new(renderer)),
             font: Arc::new(font),
         }
@@ -164,12 +241,20 @@ impl Widget for ArenaView {
         let mut state = self.state.borrow_mut();
         state.size = Vec2::new(w as f32, h as f32);
         let aspect = state.size.x / state.size.y.max(1.0);
-        let toy = look::toy(&state.session, &self.set, aspect);
+        let (toy, lights) = match (&self.scene, &state.controller) {
+            (Scene::Console(console), Some(c)) => console.toy(&c.shown(), aspect),
+            (Scene::Arena(set), _) => (
+                look::toy(&state.session, set, aspect),
+                look::lights(&state.session),
+            ),
+            // A controller is there from the start or never.
+            (Scene::Console(_), None) => return,
+        };
         let place = [0.0, 0.0, 1.0, 1.0];
         {
             let mut renderer = self.renderer.borrow_mut();
             renderer.set_views(vec![View { toy, place }]);
-            renderer.set_lights(vec![look::lights(&state.session)]);
+            renderer.set_lights(vec![lights]);
         }
         if !paint_toys(ctx, &self.renderer, w, h) {
             ctx.set_fill_color(Color::rgba(0.04, 0.06, 0.09, 1.0));
@@ -177,9 +262,11 @@ impl Widget for ArenaView {
             ctx.rect(0.0, 0.0, w, h);
             ctx.fill();
         }
-        if state.session.eye.is_none() {
-            ctx.set_font(Arc::clone(&self.font));
-            hud::draw(ctx, &state.session, state.size, touched());
+        ctx.set_font(Arc::clone(&self.font));
+        if let Some(c) = &state.controller {
+            c.draw(ctx, state.size);
+        } else if state.session.eye.is_none() {
+            hud::draw(ctx, &state.session, state.size, state.room());
         }
     }
 
@@ -200,7 +287,7 @@ impl Widget for ArenaView {
                 button: MouseButton::Left,
                 ..
             } => s.mouse = None,
-            Event::KeyDown { key, .. } => {
+            Event::KeyDown { key, .. } if s.controller.is_none() => {
                 s.key(key);
                 s.session.hands.key(key, true);
             }

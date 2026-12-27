@@ -1,11 +1,11 @@
-//! What the players at this screen do, as `Command`s. Player one has WASD and space, or a thumb:
-//! where it lands on the left a stick appears, and a touch on the right is the button. The second
-//! has the arrows and Enter. A gamepad is player one's, or the second's when there are two. Alone,
-//! every one of them is player one's.
+//! What the players at this screen do, as `Command`s. Player one has WASD and space, or on a touch
+//! screen whichever of the three ways to steer they picked (gfg-drive's `Steering`), with a round
+//! button in the corner. The second has the arrows and Enter. A gamepad is player one's, or the
+//! second's when there are two. Alone, every one of them is player one's.
 
 use agg_gui::event::Key;
 use agg_gui::gamepad::{self, buttons};
-use gfg_drive::{Direction, FloatingStick, HeldDirections, MoveIntent, StickSettings, Zone};
+use gfg_drive::{Circle, Direction, HeldDirections, MoveIntent, Steer, Steering, StickPose};
 use glam::Vec2;
 
 use crate::sim::Command;
@@ -22,9 +22,10 @@ pub struct Hands {
     letters: HeldDirections,
     arrows: HeldDirections,
     held: Vec<Key>,
-    pub stick: FloatingStick,
-    /// A finger on the right.
-    pub thumb: bool,
+    steering: Steering,
+    /// Whether they have said how they steer. A mouse is a stick until then; fingers wait.
+    pub picked: bool,
+    touch: (Vec2, bool),
 }
 
 impl Default for Hands {
@@ -33,18 +34,30 @@ impl Default for Hands {
             letters: HeldDirections::default(),
             arrows: HeldDirections::default(),
             held: Vec::new(),
-            stick: FloatingStick::new(StickSettings {
-                zone: Zone {
-                    left: 0.0,
-                    bottom: 0.0,
-                    right: 0.5,
-                    top: 0.85,
-                },
-                radius: 0.13,
-                dead_zone: DEAD,
-            }),
-            thumb: false,
+            steering: Steering::new(Steer::Stick),
+            picked: false,
+            touch: (Vec2::ZERO, false),
         }
+    }
+}
+
+/// The corner button on a screen of `size`: its middle and radius.
+pub fn corner(size: Vec2) -> (Vec2, f32) {
+    let r = size.min_element() * 0.13;
+    (Vec2::new(size.x - r * 1.5, r * 1.6), r)
+}
+
+/// Fingers, as gfg-drive wants them.
+pub fn touches(fingers: &[Finger]) -> Vec<(u64, f64, f64)> {
+    let one = |f: &Finger| (f.id, f.at.x.into(), f.at.y.into());
+    fingers.iter().map(one).collect()
+}
+
+pub fn circle((at, r): (Vec2, f32)) -> Circle {
+    Circle {
+        x: at.x.into(),
+        y: at.y.into(),
+        r: r.into(),
     }
 }
 
@@ -58,7 +71,7 @@ fn arrow(key: &Key) -> Option<Direction> {
     }
 }
 
-fn push(i: MoveIntent) -> Vec2 {
+pub fn push(i: MoveIntent) -> Vec2 {
     Vec2::new(i.x as f32, i.y as f32)
 }
 
@@ -104,14 +117,46 @@ impl Hands {
         self.held.clear();
     }
 
-    /// This frame's fingers, on a screen of `size`.
-    pub fn touch(&mut self, fingers: &[Finger], size: Vec2) {
-        let all: Vec<(u64, f64, f64)> = fingers
-            .iter()
-            .map(|f| (f.id, f.at.x.into(), f.at.y.into()))
-            .collect();
-        self.stick.update(&all, size.x.into(), size.y.into());
-        self.thumb = fingers.iter().any(|f| f.at.x > size.x / 2.0);
+    pub fn use_steer(&mut self, steer: Steer) {
+        self.steering = Steering::new(steer);
+        self.picked = true;
+        if steer == Steer::Tilt && !agg_gui::tilt::is_enabled() {
+            agg_gui::tilt::request_enable();
+        }
+    }
+
+    pub fn steer(&self) -> Steer {
+        self.steering.steer()
+    }
+
+    /// Whether tilt was picked and the phone says nothing.
+    pub fn tilt_silent(&self) -> bool {
+        self.picked && self.steering.tilt_silent()
+    }
+
+    /// A new game: nothing is held, and a phone is level as it is held now.
+    pub fn level(&mut self) {
+        self.steering.let_go();
+        self.touch = (Vec2::ZERO, false);
+    }
+
+    /// Where the stick is, while a thumb holds it.
+    pub fn stick(&self) -> Option<StickPose> {
+        self.steering.stick()
+    }
+
+    /// Whether the corner button is held.
+    pub fn pressed(&self) -> bool {
+        self.touch.1
+    }
+
+    /// This frame's fingers, on a screen of `size`, and the phone's lean.
+    pub fn touch(&mut self, fingers: &[Finger], tilt: Option<(f64, f64)>, size: Vec2, dt: f32) {
+        let button = self.picked.then(|| circle(corner(size)));
+        let size = (size.x.into(), size.y.into());
+        let all = touches(fingers);
+        let (way, button) = self.steering.read(&all, tilt, size, button, dt.into());
+        self.touch = (push(way), button);
     }
 
     /// What each of `players` here does.
@@ -119,7 +164,7 @@ impl Hands {
         let down = |k: Key| self.held.contains(&k);
         let (space, enter) = (down(Key::Char(' ')), down(Key::Enter));
         let (letters, arrows) = (push(self.letters.intent()), push(self.arrows.intent()));
-        let touch = push(self.stick.intent());
+        let (touch, thumb) = self.touch;
         let (pad, pad_button) = gamepad::state().map_or((Vec2::ZERO, false), |g| {
             // The shell gives y down the screen.
             let stick = push(MoveIntent::from_axes(g.left_x, -g.left_y, DEAD));
@@ -127,12 +172,12 @@ impl Hands {
             (stick, g.buttons & press != 0)
         });
         if players <= 1 {
-            let button = space || enter || self.thumb || pad_button;
+            let button = space || enter || thumb || pad_button;
             let push = first(&[touch, pad, letters, arrows]);
             return vec![Command::new(push, button)];
         }
         vec![
-            Command::new(first(&[touch, letters]), space || self.thumb),
+            Command::new(first(&[touch, letters]), space || thumb),
             Command::new(first(&[pad, arrows]), enter || pad_button),
         ]
     }
@@ -166,9 +211,15 @@ mod tests {
             id,
             at: Vec2::new(x, y),
         };
-        h.touch(&[finger(1, 100.0, 100.0)], size);
-        h.touch(&[finger(1, 180.0, 100.0), finger(2, 700.0, 90.0)], size);
-        let c = h.commands(1)[0];
-        assert_eq!((c.push, c.button), ([127, 0], true));
+        for picked in [false, true] {
+            if picked {
+                h.use_steer(Steer::Stick);
+            }
+            h.touch(&[finger(1, 100.0, 100.0)], None, size, 0.02);
+            let both = [finger(1, 180.0, 100.0), finger(2, 730.0, 90.0)];
+            h.touch(&both, None, size, 0.02);
+            let c = h.commands(1)[0];
+            assert_eq!((c.push, c.button), ([127, 0], true));
+        }
     }
 }

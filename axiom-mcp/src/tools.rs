@@ -63,5 +63,13 @@ pub fn all() -> Vec<ToolDescriptor> {
             "at": pair, "size": size,
             "key": {"type": "string", "description": "One character, or Enter."}
         })),
+        tool("phone", "Shows a phone as a controller, told this. Changes nothing in the game.", json!({
+            "size": size, "push": pair, "button": {"type": "boolean"},
+            "steer": {"type": "string", "description": "tilt, swipe or stick; left out, it is asking which."},
+            "stage": {"type": "string", "description": "lobby, play (unless told) or over."},
+            "ship": {"type": "integer", "description": "0 to 3; left out, it waits for one."},
+            "score": {"type": "integer"},
+            "holds": {"type": "boolean"}, "winds": {"type": "boolean"}, "bonus": {"type": "boolean"}
+        })),
     ]
 }

@@ -11,22 +11,34 @@
 //!
 //! What is seen and touched:
 //! - `hands`: keys, gamepad and thumbs, turned into commands.
-//! - `run`: a sitting: whose hands fly what, the camera, sparks.
+//! - `run`: a sitting: the game, the camera, sparks. `crew`: whose hands fly what.
+//! - `heard`: what it sounds like.
 //! - `cavern`, `parts`, `look`: the rock, the machines, and a frame of them for gfg-toy.
-//! - `hud`: the words. `view`: the widget with all of it.
+//! - `hud`: the words, `board`: the first screen's. `view`: the widget with all of it.
+//!
+//! Phones as controllers:
+//! - `party`: the big screen's end of the room. `wire`: what the two ends say.
+//! - `controller`: a phone's end, and `console`: what it looks like.
 
 pub mod arena;
+pub mod board;
 pub mod bot;
 pub mod cavern;
+pub mod console;
+pub mod controller;
+pub mod crew;
 mod dock;
 pub mod flight;
 pub mod grapple;
 pub mod hands;
+pub mod heard;
 pub mod hud;
 pub mod keepaway;
 pub mod look;
 pub mod nav;
 pub mod parts;
+pub mod party;
 pub mod run;
 pub mod sim;
 pub mod view;
+pub mod wire;

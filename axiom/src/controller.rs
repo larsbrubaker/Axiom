@@ -1,0 +1,369 @@
+//! This phone as the controller for a game on a big screen: the phone's end. It asks how the
+//! player likes to steer, sends their hands, and shows and sounds how their own ship is doing. The
+//! game's end is `party`; what it looks like is `console`, and the words on that are here.
+
+use agg_gui::draw_ctx::DrawCtx;
+use gfg_drive::{Steer, Steering};
+use gfg_pad::{Pad, State};
+use glam::Vec2;
+
+use crate::board::STEERS;
+use crate::console::{places, Shown};
+use crate::hands::{circle, push, touches, Finger};
+use crate::heard::{Heard, Tone};
+use crate::hud::{text, unit, Button, CYAN, HOT, PAPER};
+use crate::run::{ink, Looks, NAMES};
+use crate::sim::Command;
+use crate::wire::{Face, Stage, ToGame, ToPad};
+
+/// Seconds between hands when nothing moves; the game counts one silent for five of these as open.
+const STILL: f64 = 0.2;
+/// The least between two hands, so a phone that draws 120 times a second says 60: the relay drops
+/// what comes faster than 90. A little under a frame at 60, whose frames are never quite even.
+const SOONEST: f64 = 1.0 / 75.0;
+/// Seconds a word stays up.
+const WORD: f32 = 1.3;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Press {
+    Steer(Steer),
+    /// Ask again how to steer.
+    Change,
+    Go,
+    Bots,
+}
+
+pub struct Controller {
+    /// None for one a tool shows, with no room to be in.
+    pad: Option<Pad>,
+    steering: Steering,
+    picked: bool,
+    face: Face,
+    hand: (Vec2, bool),
+    /// What a tool holds this phone's hand to, in place of its fingers.
+    pub held: Option<(Vec2, bool)>,
+    looks: Looks,
+    word: Option<(&'static str, f32)>,
+    sent: Vec<u8>,
+    sent_at: f64,
+    /// Seconds since the page opened.
+    seconds: f32,
+    foreign: bool,
+}
+
+impl Controller {
+    /// Joins `room` on the site at `site`; None if that is not a room.
+    pub fn join(site: &str, room: &str) -> Option<Controller> {
+        Some(Controller::with(Some(Pad::join(site, room)?)))
+    }
+
+    /// One in no room, as it looks told `face`, for a tool to see.
+    pub fn told(face: Face, steer: Option<Steer>) -> Controller {
+        let mut c = Controller::with(None);
+        if let Some(steer) = steer {
+            c.press(Press::Steer(steer));
+        }
+        c.face = face;
+        c
+    }
+
+    fn with(pad: Option<Pad>) -> Controller {
+        Controller {
+            pad,
+            steering: Steering::new(Steer::Tilt),
+            picked: false,
+            face: Face::default(),
+            hand: (Vec2::ZERO, false),
+            held: None,
+            looks: Looks::STILL,
+            word: None,
+            sent: Vec::new(),
+            sent_at: 0.0,
+            seconds: 0.0,
+            foreign: false,
+        }
+    }
+
+    pub fn wants_tilt(&self) -> bool {
+        self.picked && self.steering.steer() == Steer::Tilt
+    }
+
+    fn is_heard(&self) -> bool {
+        self.pad.as_ref().is_none_or(Pad::is_heard)
+    }
+
+    /// Runs on by a frame; `now` is any clock's seconds. Says what should be heard and felt.
+    pub fn advance(
+        &mut self,
+        dt: f32,
+        now: f64,
+        fingers: &[Finger],
+        tilt: Option<(f64, f64)>,
+        size: Vec2,
+    ) -> Heard {
+        self.seconds += dt;
+        let mut heard = Heard::default();
+        self.word = (self.word.map(|(w, age)| (w, age + dt))).filter(|w| w.1 < WORD);
+        for bytes in self.pad.as_mut().map_or(Vec::new(), |p| p.poll(now)) {
+            self.foreign |= ToPad::is_foreign(&bytes);
+            match ToPad::read(&bytes) {
+                Some(ToPad::Face(f)) => {
+                    if f.round != self.face.round {
+                        // Level is however the phone is held as each game begins.
+                        self.steering.let_go();
+                    }
+                    self.face = f;
+                }
+                Some(ToPad::Felt(tone)) => {
+                    if let Some(word) = self.says(tone) {
+                        self.word = Some((word, 0.0));
+                    }
+                    heard.tones.push(tone);
+                }
+                None => {}
+            }
+        }
+        let button = places(size.x / size.y.max(1.0), false).button(size);
+        self.hand = match (self.picked, self.held) {
+            (false, _) => (Vec2::ZERO, false),
+            (true, Some(held)) => held,
+            (true, None) => {
+                let whole = (size.x.into(), size.y.into());
+                let (all, button) = (touches(fingers), Some(circle(button)));
+                let read = self
+                    .steering
+                    .read(&all, tilt, whole, button, dt.min(0.1).into());
+                (push(read.0), read.1)
+            }
+        };
+        // Winding, a ship only holds on: its engine is off.
+        let burn = if self.face.winds {
+            Vec2::ZERO
+        } else {
+            self.hand.0
+        };
+        self.looks.follow(burn, -self.hand.0.x * 0.3, dt);
+        heard.engine = self.looks.burn * 0.5;
+
+        let hand = ToGame::Hand(Command::new(self.hand.0, self.hand.1), self.face.round).bytes();
+        let since = now - self.sent_at;
+        if since > STILL || (hand != self.sent && since > SOONEST) {
+            if let Some(pad) = &mut self.pad {
+                if pad.say(&hand) {
+                    self.sent = hand;
+                    self.sent_at = now;
+                }
+            }
+        }
+        heard
+    }
+
+    /// The word for something that happened, if it is worth one.
+    fn says(&self, tone: Tone) -> Option<&'static str> {
+        match tone {
+            Tone::Go => Some("Go!"),
+            Tone::Grab => Some("Got it!"),
+            Tone::Steal if self.face.holds => Some("Stole it!"),
+            Tone::Steal => Some("Stolen!"),
+            Tone::Bonus => Some("Bonus!"),
+            Tone::Bell => Some("30 seconds"),
+            _ => None,
+        }
+    }
+
+    pub fn press(&mut self, press: Press) {
+        let say = match press {
+            Press::Steer(steer) => {
+                self.steering = Steering::new(steer);
+                self.picked = true;
+                if steer == Steer::Tilt && !agg_gui::tilt::is_enabled() {
+                    agg_gui::tilt::request_enable();
+                }
+                return;
+            }
+            Press::Change => {
+                self.picked = false;
+                return;
+            }
+            Press::Go => ToGame::Go,
+            Press::Bots => ToGame::Bots,
+        };
+        if let Some(pad) = &mut self.pad {
+            pad.say(&say.bytes());
+        }
+    }
+
+    pub fn buttons(&self, size: Vec2) -> Vec<Button<Press>> {
+        let u = unit(size);
+        if !self.picked {
+            let upright = size.y > size.x;
+            let gap = 12.0 * u;
+            // Sideways, the ship has the left.
+            let from = if upright { 0.0 } else { size.x * 0.38 };
+            let room = size.x - from;
+            let wide = ((room - 4.0 * gap) / 3.0).min(190.0 * u);
+            let one = Vec2::new(wide, 74.0 * u);
+            let left = from + (room - 3.0 * wide - 2.0 * gap) / 2.0;
+            let y = size.y * if upright { 0.30 } else { 0.36 };
+            let steers = STEERS.iter().enumerate();
+            return steers
+                .map(|(i, (steer, name, _))| Button {
+                    at: Vec2::new(left + i as f32 * (wide + gap), y),
+                    size: one,
+                    action: Press::Steer(*steer),
+                    words: name.to_string(),
+                    lit: false,
+                })
+                .collect();
+        }
+        let one = Vec2::new(92.0, 38.0) * u;
+        let edge = 12.0 * u;
+        // Below the rail along the top.
+        let y = size.y - one.y - edge - size.y * if size.x > size.y { 0.08 } else { 0.05 };
+        let right = size.x - edge - one.x;
+        let mut out = Vec::new();
+        let mut put = |x: f32, down: f32, action, words: String, lit| {
+            out.push(Button {
+                at: Vec2::new(x, y - down),
+                size: one,
+                action,
+                words,
+                lit,
+            })
+        };
+        let steer = STEERS.iter().find(|s| s.0 == self.steering.steer());
+        put(
+            edge,
+            0.0,
+            Press::Change,
+            steer.map_or("", |s| s.1).into(),
+            false,
+        );
+        let between = self.face.stage != Stage::Play;
+        if self.is_heard() && (between || self.face.free) {
+            let words = match self.face.stage {
+                Stage::Lobby => "Start",
+                Stage::Play | Stage::Over => "Again",
+            };
+            put(right, 0.0, Press::Go, words.into(), between);
+        }
+        if self.is_heard() && self.face.stage == Stage::Lobby && self.face.ship.is_some() {
+            let several = if self.face.bots == 1 { "" } else { "s" };
+            let words = format!("{} rival{several}", self.face.bots);
+            // Sideways, the plaque has the middle.
+            match size.x > size.y {
+                true => put(
+                    (size.x - one.x) / 2.0,
+                    size.y * 0.42,
+                    Press::Bots,
+                    words,
+                    false,
+                ),
+                false => put((size.x - one.x) / 2.0, 0.0, Press::Bots, words, false),
+            }
+        }
+        out
+    }
+
+    /// Why this phone is not flying a ship, and what to do about it.
+    fn trouble(&self) -> Option<(&'static str, &'static str)> {
+        let state = self.pad.as_ref().map_or(State::Open, Pad::state);
+        Some(match state {
+            State::Elsewhere => ("This player moved", "The game is open in another tab"),
+            State::Full => ("Every seat is taken", "Load the page again to retry"),
+            State::Taken => ("That game has gone", "Scan the code on the big screen"),
+            State::LetGo => ("You left the game", "Scan the code to come back"),
+            State::Opening if self.seconds < 1.0 => return None,
+            State::Opening => ("Finding the game...", "Check that you are online"),
+            State::Open if self.foreign => ("Another version", "Load the page again on both"),
+            State::Open if !self.is_heard() => ("Waiting for the big screen", "Is it still open?"),
+            State::Open if self.wants_tilt() && self.steering.tilt_silent() => {
+                ("Tap once for tilt", "Allow motion if the phone asks")
+            }
+            State::Open if self.face.stage != Stage::Lobby && self.face.ship.is_none() => {
+                ("You fly next", "Watch this one")
+            }
+            State::Open => return None,
+        })
+    }
+
+    /// What `console` draws.
+    pub fn shown(&self) -> Shown {
+        Shown {
+            ship: self.face.ship,
+            push: self.hand.0,
+            looks: self.looks,
+            pressed: self.hand.1,
+            holds: self.face.holds,
+            bonus: self.face.bonus,
+            seconds: self.seconds,
+            asking: !self.picked,
+        }
+    }
+
+    /// The words and the small buttons.
+    pub fn draw(&self, ctx: &mut dyn DrawCtx, size: Vec2) {
+        let u = unit(size);
+        for b in self.buttons(size) {
+            b.draw(ctx, u);
+        }
+        let trouble = self.trouble();
+        if !self.picked {
+            let all = self.buttons(size);
+            let y = all[0].at.y;
+            let cx = all[1].at.x + all[1].size.x / 2.0;
+            let wide = all[2].at.x + all[2].size.x - all[0].at.x;
+            let (what, color) = match trouble {
+                Some((what, _)) => (what, HOT),
+                None => ("How do you steer?", PAPER),
+            };
+            text(ctx, what, (cx, y + 90.0 * u), 24.0 * u, wide, color);
+            text(
+                ctx,
+                "Change it whenever you like.",
+                (cx, y - 24.0 * u),
+                13.0 * u,
+                wide,
+                PAPER,
+            );
+            return;
+        }
+        let p = places(size.x / size.y.max(1.0), false);
+        let one = size.y / p.high;
+        // The plaque: a word, or how it is going.
+        let plaque = p.on_screen(p.plaque, size);
+        let tint = self.face.ship.map_or(CYAN, ink);
+        let most = 5.0 * one;
+        let score = self.face.score.to_string();
+        let (big, small) = match (trouble, self.word, self.face.stage, self.face.ship) {
+            (Some((what, why)), ..) => (what, why.to_string()),
+            (_, Some((word, _)), ..) => (word, String::new()),
+            (.., Stage::Lobby, Some(ship)) => (NAMES[ship], "Push: your engine answers".into()),
+            (.., Stage::Lobby, None) => ("Hello!", "Four fly at a time".into()),
+            (.., Stage::Play, _) => {
+                let left = u32::from(self.face.left);
+                let clock = format!("{}:{:02}", left / 60, left % 60);
+                (score.as_str(), format!("{}   {clock}", self.place()))
+            }
+            (.., Stage::Over, _) => (self.place(), format!("{score} points")),
+        };
+        let high = if small.is_empty() { -0.32 } else { -0.08 };
+        let at = plaque + Vec2::Y * high * one;
+        text(ctx, big, at.into(), 0.95 * one, most, tint);
+        let at = plaque - Vec2::Y * 0.62 * one;
+        text(ctx, &small, at.into(), 0.42 * one, most, PAPER);
+        // What the lens would do now.
+        let (lens, r) = p.button(size);
+        let does = match (self.face.holds, self.hand.1) {
+            _ if self.face.winds => "Let go!",
+            (true, _) => "Throw",
+            (false, _) => "Grab",
+        };
+        let at = (lens.x, lens.y - r * 0.12);
+        text(ctx, does, at, r * 0.36, r * 1.3, PAPER);
+    }
+
+    fn place(&self) -> &'static str {
+        ["1st", "2nd", "3rd", "4th"][usize::from(self.face.ahead).min(3)]
+    }
+}

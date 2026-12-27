@@ -1,4 +1,5 @@
-//! Axiom in a desktop window: keys, mouse and gamepad; no sound yet.
+//! Axiom in a desktop window: keys, mouse and gamepad; no sound. `AXIOM_SITE` names a site that
+//! has the game (`http://localhost:8787`), for phones to join through.
 //! `axiom-native --screenshot out.png [frames] [bots]` lets bots fly every ship, draws that many
 //! frames, saves the last and quits.
 
@@ -8,6 +9,9 @@ use agg_gui::App;
 use agg_gui_shell::{Frame, RedrawPolicy, ShellConfig, ShellError, ShellHost};
 use axiom::run::{Session, Setup};
 use axiom::view::{ArenaView, Shared, State};
+
+/// The game's page on the site.
+const PAGE: &str = "/play/axiom/";
 
 struct Host {
     state: Shared,
@@ -30,6 +34,9 @@ fn main() -> Result<(), ShellError> {
         .with_redraw_policy(RedrawPolicy::Continuous)
         .with_device_label("axiom");
     let state = State::share();
+    if let Ok(site) = std::env::var("AXIOM_SITE") {
+        state.borrow_mut().invite(&site, PAGE);
+    }
     if let [flag, path, rest @ ..] = args.as_slice() {
         if flag == "--screenshot" {
             let number = |i: usize| rest.get(i).and_then(|n| n.parse::<u32>().ok());

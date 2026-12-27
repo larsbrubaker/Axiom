@@ -8,17 +8,17 @@ use glam::{Mat4, Quat, Vec2, Vec3};
 use crate::cavern::BACK;
 use crate::dock::SEAT;
 use crate::grapple::REACH;
-use crate::parts::Parts;
-use crate::run::{Session, COLORS};
+use crate::parts::{Parts, ShipParts};
+use crate::run::{Looks, Session, COLORS};
 
-const CYAN: u32 = 0x4FD8FF;
+pub const CYAN: u32 = 0x4FD8FF;
 const HOT: u32 = 0xFFB45A;
 
 pub fn color(who: usize) -> Vec3 {
     srgb(COLORS[who % COLORS.len()])
 }
 
-fn shining(part: Part, tint: Vec3, glow: f32) -> Part {
+pub fn shining(part: Part, tint: Vec3, glow: f32) -> Part {
     Part { tint, glow, ..part }
 }
 
@@ -107,6 +107,7 @@ fn seat(session: &Session, dock: usize) -> (Vec3, f32) {
 pub fn lights(session: &Session) -> Lights {
     let mut l = Lights::default();
     let mut lamp = |at: Vec3, reach: f32, color: Vec3| l.lamps.push(Lamp { at, reach, color });
+    let mut glares = Vec::new();
     let mut glows = Vec::new();
     let mut glow = |from: Vec3, to: Vec3, size: f32, color: Vec3| {
         glows.push(Glow {
@@ -126,14 +127,7 @@ pub fn lights(session: &Session) -> Lights {
         let (at, looks, tint) = (session.ship_at(who), &session.looks[who], color(who));
         // Behind it, so that it lights the rock and not its own face.
         lamp(at.extend(-0.9), 4.6, tint * 3.6);
-
-        if looks.burn > 0.04 {
-            let back = -looks.engine;
-            let from = (at + back * 0.66).extend(0.2);
-            let to = (at + back * (0.8 + 0.8 * looks.burn)).extend(0.2);
-            glow(from, to, 0.40, Vec3::new(0.10, 0.30, 0.95) * looks.burn);
-            glow(from, from, 0.26, Vec3::new(1.0, 0.45, 0.12) * looks.burn);
-        }
+        glares.extend(flare(at.extend(0.0), 1.0, looks));
         if let Some(hold) = session.sim.ships()[who].hold {
             let hot = if hold.winding != 0.0 { 1.7 } else { 1.0 };
             let from = session.beam_from(who).extend(0.3);
@@ -161,23 +155,28 @@ pub fn lights(session: &Session) -> Lights {
         let tint = s.who.map_or(srgb(HOT), color);
         glow(s.at, s.at - s.v * 0.03, 0.16, tint * left);
     }
+    glows.append(&mut glares);
     l.glows = glows;
     l
 }
 
-fn ship(session: &Session, set: &Parts, who: usize, parts: &mut Vec<Part>) {
-    let (at, looks) = (session.ship_at(who).extend(0.0), &session.looks[who]);
-    let tint = color(who);
-    let body = Mat4::from_rotation_translation(Quat::from_rotation_z(looks.lean), at);
+/// A ship standing at `place`, a flame's flicker being `flicker`.
+pub fn hull(
+    set: &ShipParts,
+    place: Mat4,
+    looks: &Looks,
+    tint: Vec3,
+    flicker: f32,
+    parts: &mut Vec<Part>,
+) {
+    let body = place * Mat4::from_rotation_z(looks.lean);
     parts.push(Part::new(set.hull, body));
     parts.push(shining(Part::new(set.plates, body), tint, 0.0));
     parts.push(shining(Part::new(set.lights, body), tint, 1.5));
     // The engine pushes toward its own x.
-    let turn = Quat::from_rotation_z(looks.engine.to_angle());
-    let engine = Mat4::from_rotation_translation(turn, at);
+    let engine = place * Mat4::from_rotation_z(looks.engine.to_angle());
     parts.push(Part::new(set.engine, engine));
     if looks.burn > 0.04 {
-        let flicker = 1.0 + 0.16 * (session.sim.tick() as f32 * 1.9 + who as f32).sin();
         for y in [-0.15, 0.15] {
             let nozzle = Mat4::from_translation(Vec3::new(-0.64, y, 0.0));
             let size = Vec3::new(0.8 * looks.burn * flicker, 1.0, 1.0);
@@ -185,6 +184,34 @@ fn ship(session: &Session, set: &Parts, who: usize, parts: &mut Vec<Part>) {
             parts.push(shining(Part::new(set.flame, place), Vec3::ONE, 1.7));
         }
     }
+}
+
+/// The glare of a ship's flame, a ship being `size` times its own size with its middle at `at`.
+pub fn flare(at: Vec3, size: f32, looks: &Looks) -> Vec<Glow> {
+    if looks.burn <= 0.04 {
+        return Vec::new();
+    }
+    let back = -looks.engine.extend(0.0) * size;
+    let from = at + back * 0.66 + Vec3::Z * 0.2 * size;
+    let to = at + back * (0.8 + 0.8 * looks.burn) + Vec3::Z * 0.2 * size;
+    let one = |to, r: f32, color: Vec3| Glow {
+        from,
+        to,
+        size: r * size,
+        color: color * looks.burn,
+    };
+    vec![
+        one(to, 0.40, Vec3::new(0.10, 0.30, 0.95)),
+        one(from, 0.26, Vec3::new(1.0, 0.45, 0.12)),
+    ]
+}
+
+fn ship(session: &Session, set: &Parts, who: usize, parts: &mut Vec<Part>) {
+    let (at, looks) = (session.ship_at(who).extend(0.0), &session.looks[who]);
+    let tint = color(who);
+    let flicker = 1.0 + 0.16 * (session.sim.tick() as f32 * 1.9 + who as f32).sin();
+    let place = Mat4::from_translation(at);
+    hull(&set.ship, place, looks, tint, flicker, parts);
     let hold = session.sim.ships()[who].hold;
     if let Some(hold) = hold {
         let (from, to) = (session.beam_from(who), session.ball_at());

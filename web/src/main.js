@@ -18,7 +18,7 @@ try {
   status.textContent = 'Axiom could not start: ' + error;
 }
 
-// Watching a game that gamepads steer touches nothing for minutes: keep the
+// Leaning a phone, or watching a game that phones steer, touches nothing for minutes: keep the
 // screen from going dark. Browsers allow it after a tap, and drop it whenever the page is hidden.
 let lock = null;
 async function stayAwake() {

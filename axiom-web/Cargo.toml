@@ -1,5 +1,5 @@
 # Axiom in a browser: agg-gui-web-shell owns the canvas, the touches and the keys; this crate
-# starts the game on it. Natively it is an empty library.
+# starts the game on it and gives it its sounds. Natively it is an empty library.
 [package]
 name = "axiom-web"
 version.workspace = true
@@ -20,7 +20,10 @@ axiom = { workspace = true }
 agg-gui = { workspace = true }
 agg-gui-web-shell = { workspace = true, features = ["webgpu", "webgl"] }
 agg-gui-wgpu = { workspace = true, features = ["webgl"] }
+gfg-pad = { workspace = true }
+gfg-page = { workspace = true }
 wasm-bindgen = { workspace = true }
+web-sys = { version = "0.3", features = ["Location", "Window"] }
 web-time = { workspace = true }
 
 [lints]

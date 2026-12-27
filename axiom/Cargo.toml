@@ -11,6 +11,7 @@ box2d-rust = { workspace = true }
 gfg-scene = { workspace = true }
 gfg-toy = { workspace = true }
 gfg-drive = { workspace = true }
+gfg-pad = { workspace = true }
 agg-gui = { workspace = true }
 glam = { workspace = true }
 

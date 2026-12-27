@@ -5,10 +5,13 @@ use std::collections::HashMap;
 
 use agg_gui::event::{Key, Modifiers, MouseButton};
 use agg_gui::App;
+use axiom::board::STEERS;
+use axiom::controller::Controller;
 use axiom::flight::HZ;
 use axiom::run::{Session, Setup, NAMES};
 use axiom::sim::{Command, Event, Saved};
 use axiom::view::{ArenaView, Shared, State};
+use axiom::wire::{Face, Stage};
 use gfg_mcp::ToolResult;
 use gfg_scene::Camera;
 use gfg_stage::args::{numbers, size, text, whole};
@@ -114,6 +117,7 @@ impl Game {
                 Ok(ToolResult::json(self.report()))
             }
             "press" => self.press(v),
+            "phone" => self.phone(v),
             _ => Err(format!("no tool {name:?}")),
         }
     }
@@ -225,6 +229,45 @@ impl Game {
         };
         self.state.borrow_mut().session.eye = eye;
         Ok(ToolResult::text("looking"))
+    }
+
+    /// A phone's console, told what the game would tell it.
+    fn phone(&mut self, v: &Value) -> Said<ToolResult> {
+        let is = |name: &str| v.get(name).and_then(Value::as_bool) == Some(true);
+        let stage = match text(v, "stage").as_str() {
+            "" | "play" => Stage::Play,
+            "lobby" => Stage::Lobby,
+            "over" => Stage::Over,
+            other => return Err(format!("no stage {other:?}")),
+        };
+        let face = Face {
+            stage,
+            ship: whole(v, "ship").filter(|s| *s < NAMES.len()),
+            holds: is("holds"),
+            winds: is("winds"),
+            bonus: is("bonus"),
+            score: whole(v, "score").unwrap_or(0) as u32,
+            bots: 3,
+            ships: 4,
+            left: 72,
+            ..Face::default()
+        };
+        let named = text(v, "steer");
+        let steer = STEERS.iter().find(|s| s.1.eq_ignore_ascii_case(&named));
+        let mut phone = Controller::told(face, steer.map(|s| s.0));
+        let push = numbers::<2>(v, "push")?.unwrap_or_default();
+        phone.held = Some((push.into(), is("button")));
+        let size = size(v)?;
+        let view = Vec2::new(size[0] as f32, size[1] as f32);
+        for i in 0..HZ {
+            phone.advance(1.0 / HZ as f32, f64::from(i), &[], Some((0.0, 0.0)), view);
+        }
+        let state = State::share();
+        state.borrow_mut().controller = Some(phone);
+        let mut app = App::new(Box::new(ArenaView::new(state)));
+        // Its own meshes and painter: a console is made once and shown once.
+        let shot = Easel::default().paint(&mut app, size)?;
+        Ok(ToolResult::text("a phone").with_image_png(shot.png()?))
     }
 
     fn press(&mut self, v: &Value) -> Said<ToolResult> {

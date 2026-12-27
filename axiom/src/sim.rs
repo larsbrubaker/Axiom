@@ -55,7 +55,7 @@ impl Command {
         }
     }
 
-    fn push(self) -> Vec2 {
+    pub fn push(self) -> Vec2 {
         (Vec2::new(self.push[0].into(), self.push[1].into()) / 127.0).clamp_length_max(1.0)
     }
 }

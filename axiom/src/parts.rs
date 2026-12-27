@@ -24,7 +24,17 @@ pub struct Parts {
     /// Where a ship starts, and what of it shines in the ship's colour.
     pub dock: MeshId,
     pub dock_lights: MeshId,
-    /// A ship: its core and white armour, the plates in its player's colour, and its lights.
+    pub ship: ShipParts,
+    /// A bar along x, a unit long and a unit in radius.
+    pub bar: MeshId,
+    /// A ball of radius 1.
+    pub dot: MeshId,
+    /// A hoop of radius 1 standing across y.
+    pub hoop: MeshId,
+}
+
+pub struct ShipParts {
+    /// Its core and white armour, the plates in its player's colour, and its lights.
     pub hull: MeshId,
     pub plates: MeshId,
     pub lights: MeshId,
@@ -32,12 +42,6 @@ pub struct Parts {
     pub engine: MeshId,
     /// A flame from it, a unit long, going back along x.
     pub flame: MeshId,
-    /// A bar along x, a unit long and a unit in radius.
-    pub bar: MeshId,
-    /// A ball of radius 1.
-    pub dot: MeshId,
-    /// A hoop of radius 1 standing across y.
-    pub hoop: MeshId,
 }
 
 type Look = (Material, Vec3);
@@ -269,6 +273,18 @@ fn lamp(m: &mut Mesh, lights: &mut Mesh, f: &Fixture, toward: f32) {
     );
 }
 
+impl ShipParts {
+    pub fn new(renderer: &mut ToyRenderer) -> ShipParts {
+        ShipParts {
+            hull: renderer.add(hull()),
+            plates: renderer.add(plates()),
+            lights: renderer.add(lights()),
+            engine: renderer.add(engine()),
+            flame: renderer.add(flame()),
+        }
+    }
+}
+
 impl Parts {
     pub fn new(arena: &Arena, renderer: &mut ToyRenderer) -> Parts {
         let (mut fixed, mut fixed_lights) = (Mesh::new(), Mesh::new());
@@ -295,11 +311,7 @@ impl Parts {
             fixed_lights: renderer.add(fixed_lights),
             dock: renderer.add(dock),
             dock_lights: renderer.add(dock_lights),
-            hull: renderer.add(hull()),
-            plates: renderer.add(plates()),
-            lights: renderer.add(lights()),
-            engine: renderer.add(engine()),
-            flame: renderer.add(flame()),
+            ship: ShipParts::new(renderer),
             bar: renderer.add(bar()),
             dot: renderer.add(dot),
             hoop: renderer.add(hoop),

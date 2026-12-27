@@ -3,15 +3,18 @@
 //! camera, which keeps everyone who matters in the picture.
 
 use agg_gui::color::Color;
-use gfg_drive::FixedTicks;
+use gfg_drive::{FixedTicks, Steer};
 use gfg_scene::Camera;
 use glam::{Vec2, Vec3};
 
 use crate::arena::Arena;
 use crate::bot::Bots;
+pub use crate::crew::Setup;
+use crate::crew::{Crew, Pilot, SHIPS};
 use crate::flight::{DT, RADIUS};
 use crate::hands::{Finger, Hands};
 use crate::sim::{Command, Event, Saved, Sim};
+use crate::wire::Stage;
 
 /// The ships' colours, sRGB, by seat.
 pub const COLORS: [u32; 4] = [0x3F8CFF, 0xFF3B26, 0xFFC81A, 0xC24BFF];
@@ -26,47 +29,19 @@ const MARGIN: f32 = 2.6;
 /// to spare: half a dock.
 const DOCK: f32 = 4.7;
 const NARROW: f32 = 2.0;
+/// How much of the picture's half height the scores along its top cover.
+const PLATES: f32 = 0.24;
 /// The most sparks there are at once.
 const MOST_SPARKS: usize = 90;
 
-/// How a game is set up.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Setup {
-    /// People at this screen: one or two (or whoever a tool plays for).
-    pub people: usize,
-    pub bots: usize,
-}
-
-impl Setup {
-    pub fn ships(self) -> usize {
-        self.people + self.bots
-    }
-
-    /// The next number of rivals to offer.
-    pub fn more_bots(self) -> Setup {
-        let least = usize::from(self.people < 2);
-        let most = COLORS.len() - self.people;
-        let bots = if self.bots >= most {
-            least
-        } else {
-            self.bots + 1
-        };
-        Setup { bots, ..self }
-    }
-
-    pub fn with_people(self, people: usize) -> Setup {
-        let least = usize::from(people < 2);
-        let bots = self.bots.clamp(least, COLORS.len() - people);
-        Setup { people, bots }
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
-    /// The same again.
+    /// Everyone to the docks and off again.
     Again,
     Bots,
     People,
+    /// How whoever is at a touch screen steers.
+    Steer(Steer),
 }
 
 /// Something small, bright and brief.
@@ -94,6 +69,27 @@ pub struct Looks {
     pub missed: f32,
 }
 
+impl Looks {
+    pub const STILL: Looks = Looks {
+        engine: Vec2::Y,
+        burn: 0.0,
+        lean: 0.0,
+        missed: 9.0,
+    };
+
+    /// Eases on by `dt` seconds toward an engine pushing like this and a hull leaning so far.
+    pub fn follow(&mut self, push: Vec2, lean: f32, dt: f32) {
+        let ease = |rate: f32| 1.0 - (-rate * dt).exp();
+        if push != Vec2::ZERO {
+            let next = self.engine.lerp(push.normalize(), ease(16.0));
+            self.engine = next.try_normalize().unwrap_or(push.normalize());
+        }
+        self.burn += (push.length() - self.burn) * ease(18.0);
+        self.lean += (lean - self.lean) * ease(7.0);
+        self.missed += dt;
+    }
+}
+
 /// Where something is, now and a tick ago.
 #[derive(Clone, Copy, Debug)]
 struct Seen {
@@ -105,6 +101,11 @@ pub struct Session {
     pub arena: Arena,
     pub sim: Sim,
     pub setup: Setup,
+    pub crew: Crew,
+    /// Phones are in, and it waits for one of them to start it.
+    pub waiting: bool,
+    /// Counts the games begun.
+    pub round: u8,
     pub hands: Hands,
     /// Hands given by a tool, by seat, instead of those at the screen.
     pub given: Option<Vec<Command>>,
@@ -124,7 +125,7 @@ pub struct Session {
 
 impl Default for Session {
     fn default() -> Session {
-        Session::new(Setup { people: 1, bots: 1 })
+        Session::new(Setup::ALONE)
     }
 }
 
@@ -133,10 +134,15 @@ impl Session {
         let arena = Arena::round_one();
         let bots = Bots::new(&arena);
         let sim = Sim::new(&arena, setup.ships());
+        let mut crew = Crew::default();
+        crew.board(setup);
         let mut session = Session {
             arena,
             sim,
             setup,
+            crew,
+            waiting: false,
+            round: 0,
             hands: Hands::default(),
             given: None,
             looks: Vec::new(),
@@ -156,15 +162,7 @@ impl Session {
     /// Everything seen, put where the simulation has it.
     fn settle(&mut self) {
         let ships = self.sim.ships().len();
-        self.looks = vec![
-            Looks {
-                engine: Vec2::Y,
-                burn: 0.0,
-                lean: 0.0,
-                missed: 9.0,
-            };
-            ships
-        ];
+        self.looks = vec![Looks::STILL; ships];
         self.seen = (0..=ships)
             .map(|i| Seen {
                 was: self.at_now(i),
@@ -185,14 +183,80 @@ impl Session {
     }
 
     pub fn act(&mut self, action: Action) {
-        self.setup = match action {
-            Action::Again => self.setup,
-            Action::Bots => self.setup.more_bots(),
-            Action::People => self.setup.with_people(3 - self.setup.people.min(2)),
-        };
+        match action {
+            Action::Steer(steer) => return self.hands.use_steer(steer),
+            Action::Again if self.crew.phones.is_empty() => {
+                // The phones have gone: whoever is at this screen plays.
+                if self
+                    .crew
+                    .pilots
+                    .iter()
+                    .any(|p| matches!(p, Pilot::Phone(_)))
+                {
+                    self.setup = Setup::ALONE;
+                }
+            }
+            Action::Again => {
+                self.setup = self.setup.with_people(self.crew.phones.len().min(SHIPS));
+                self.waiting = false;
+                self.round = self.round.wrapping_add(1);
+            }
+            Action::Bots => self.setup = self.setup.more_bots(),
+            Action::People => {
+                self.setup = self.setup.with_people(3 - self.setup.people.min(2));
+            }
+        }
+        self.dock();
+    }
+
+    /// A new game, everyone in the docks.
+    fn dock(&mut self) {
         self.sim = Sim::new(&self.arena, self.setup.ships());
         self.bots = Bots::new(&self.arena);
+        self.crew.board(self.setup);
+        self.hands.level();
         self.settle();
+    }
+
+    pub fn stage(&self) -> Stage {
+        if self.sim.rules().is_over() {
+            Stage::Over
+        } else if self.waiting || !(self.sim.rules().running || self.is_party()) {
+            Stage::Lobby
+        } else {
+            Stage::Play
+        }
+    }
+
+    /// Whether a phone flies any of the ships.
+    pub fn is_party(&self) -> bool {
+        let mut pilots = self.crew.pilots.iter();
+        pilots.any(|p| matches!(p, Pilot::Phone(_)))
+    }
+
+    /// The phones that are here now.
+    pub fn gather(&mut self, here: &[usize]) {
+        let stage = self.stage();
+        let alone = self.crew.phones.is_empty();
+        let changed = self.crew.gather(here, stage == Stage::Play);
+        match stage {
+            Stage::Play => self.crew.take_over(),
+            Stage::Lobby if changed => {
+                let people = self.crew.phones.len().min(SHIPS);
+                self.waiting = people > 0;
+                self.setup = match people {
+                    0 => Setup::ALONE,
+                    // The first phone finds a full game waiting.
+                    _ if alone => Setup {
+                        people,
+                        bots: SHIPS - people,
+                    },
+                    _ => self.setup.with_people(people),
+                };
+                self.dock();
+            }
+            Stage::Lobby | Stage::Over => {}
+        }
     }
 
     pub fn restore(&mut self, saved: &Saved) -> bool {
@@ -203,14 +267,20 @@ impl Session {
         done
     }
 
-    /// Whether a seat is one nobody sits in.
+    /// Whether nobody's hands are on this ship.
     pub fn is_bot(&self, who: usize) -> bool {
-        who >= self.setup.people
+        self.crew.is_unmanned(who)
+    }
+
+    /// Whether nobody plays: a show of bots.
+    fn is_show(&self) -> bool {
+        self.crew.pilots.iter().all(|p| *p == Pilot::Bot)
     }
 
     /// Runs on by a frame of `dt` seconds, and says what happened in it.
     pub fn advance(&mut self, dt: f32, fingers: &[Finger], size: Vec2) -> Vec<Event> {
-        self.hands.touch(fingers, size);
+        self.hands
+            .touch(fingers, agg_gui::tilt::reading(), size, dt);
         let mut heard = Vec::new();
         for _ in 0..self.ticks.advance(dt.into()) {
             heard.append(&mut self.step());
@@ -221,18 +291,25 @@ impl Session {
 
     /// Runs exactly one tick. The camera and sparks wait for `look`.
     pub fn step(&mut self) -> Vec<Event> {
-        let mut hands = match &self.given {
-            Some(given) => given.clone(),
-            None => self.hands.commands(self.setup.people),
-        };
-        hands.resize(self.sim.ships().len(), Command::default());
+        let here = self.hands.commands(self.setup.people);
         let over = self.sim.rules().is_over();
+        let off = self.sim.rules().running || self.is_show() || self.is_party();
+        let mut hands = vec![Command::default(); self.sim.ships().len()];
         for (who, hand) in hands.iter_mut().enumerate() {
-            if over {
-                *hand = Command::default();
-            } else if self.is_bot(who) && (self.sim.rules().running || self.setup.people == 0) {
-                *hand = self.bots.fly(&self.sim, who);
-            }
+            let own = match (self.crew.pilots[who], &self.given) {
+                _ if over || self.waiting => None,
+                _ if self.crew.is_unmanned(who) => {
+                    if off {
+                        *hand = self.bots.fly(&self.sim, who);
+                    }
+                    continue;
+                }
+                (_, Some(given)) => given.get(who),
+                (Pilot::Phone(phone), None) => self.crew.hands.get(phone),
+                (Pilot::Here(i), None) => here.get(i),
+                (Pilot::Bot, None) => None,
+            };
+            *hand = own.copied().unwrap_or_default();
         }
         self.sim.step(&hands);
         for i in 0..self.seen.len() {
@@ -306,15 +383,14 @@ impl Session {
         for (i, looks) in self.looks.iter_mut().enumerate() {
             let ship = &self.sim.ships()[i];
             let winding = ship.hold.is_some_and(|h| h.winding != 0.0);
-            let push = if winding { Vec2::ZERO } else { ship.push };
-            if push != Vec2::ZERO {
-                let next = looks.engine.lerp(push.normalize(), ease(16.0));
-                looks.engine = next.try_normalize().unwrap_or(push.normalize());
-            }
-            looks.burn += (push.length() - looks.burn) * ease(18.0);
+            let push = match self.crew.pilots[i] {
+                // In the dock an engine still answers its phone, so everyone finds their own.
+                Pilot::Phone(phone) if self.waiting => self.crew.hands[phone].push() * 0.6,
+                _ if winding => Vec2::ZERO,
+                _ => ship.push,
+            };
             let lean = (-self.sim.ship(i).v.x * 0.045).clamp(-0.6, 0.6);
-            looks.lean += (lean - looks.lean) * ease(7.0);
-            looks.missed += dt;
+            looks.follow(push, lean, dt);
         }
         for s in &mut self.sparks {
             s.age += dt;
@@ -348,11 +424,11 @@ impl Session {
     /// The middle and half height of the picture that has everyone in it: the ball, and whoever a
     /// person flies, and a little of where each is going.
     fn frame(&self, aspect: f32) -> (Vec2, f32) {
-        if !self.sim.rules().running {
+        if self.stage() == Stage::Lobby {
             return self.docked(aspect);
         }
         let ships = self.sim.ships().len();
-        let people = (0..ships).filter(|i| !self.is_bot(*i) || self.setup.people == 0);
+        let people = (0..ships).filter(|i| !self.is_bot(*i) || self.is_show());
         let all = people.map(|i| self.sim.ship(i)).chain([self.sim.thing(0)]);
         let (low, high) = all
             .flat_map(|m| [m.at, m.at + m.v * 0.3])
@@ -361,15 +437,21 @@ impl Session {
             });
         let half = (high - low) / 2.0 + MARGIN;
         let least = CLOSE / aspect.min(1.0);
-        let half = half.y.max(half.x / aspect).max(least);
+        let half = (half.y * (1.0 + PLATES / 2.0))
+            .max(half.x / aspect)
+            .max(least);
         // Never further than the whole arena.
-        let (floor, top) = self.arena.bounds();
+        let (floor, mut top) = self.arena.bounds();
         let whole = (top - floor) / 2.0 - 1.5;
         let half = half.min(whole.y.max(whole.x / aspect));
         // Nor past its edge, where there is nothing to see.
         let room = ((top - floor) / 2.0 - Vec2::new(half * aspect, half)).max(Vec2::ZERO);
+        // The scores are along the top: what is up there is seen under them.
+        top.y += half * PLATES;
         let middle = (top + floor) / 2.0;
-        let at = ((low + high) / 2.0).clamp(middle - room, middle + room);
+        let room = room + Vec2::Y * half * PLATES / 2.0;
+        let at = ((low + high) / 2.0 + Vec2::Y * half * PLATES / 2.0)
+            .clamp(middle - room, middle + room);
         (at, half)
     }
 
@@ -426,18 +508,53 @@ pub fn ink(who: usize) -> Color {
 mod tests {
     use super::*;
 
+    fn run(s: &mut Session, ticks: usize) {
+        (0..ticks).for_each(|_| drop(s.step()));
+    }
+
     #[test]
-    fn rivals_go_round_and_nobody_plays_alone() {
-        let mut s = Setup { people: 1, bots: 1 };
-        let mut seen = Vec::new();
-        for _ in 0..4 {
-            seen.push(s.bots);
-            s = s.more_bots();
+    fn phones_gather_in_the_docks_and_one_of_them_starts_it() {
+        let mut s = Session::default();
+        s.gather(&[3]);
+        assert_eq!((s.stage(), s.sim.ships().len()), (Stage::Lobby, SHIPS));
+        s.crew.hands[3] = Command::new(Vec2::Y, false);
+        run(&mut s, 120);
+        assert_eq!(s.stage(), Stage::Lobby, "it waits, whatever they push");
+        // One more takes a rival's place; one who leaves gives it back.
+        s.gather(&[3, 5]);
+        assert_eq!(
+            (s.crew.ship(3), s.crew.ship(5), s.setup.bots),
+            (Some(0), Some(1), 2)
+        );
+        s.act(Action::Again);
+        let from = s.sim.ship(0).at;
+        run(&mut s, 60);
+        assert!(s.stage() == Stage::Play && s.sim.ship(0).at.y > from.y + 1.0);
+        // A late one takes a bot's ship, and the game goes on.
+        let tick = s.sim.tick();
+        s.gather(&[3, 5, 0]);
+        assert_eq!((s.crew.ship(0), s.sim.tick()), (Some(2), tick));
+        assert!(!s.is_bot(2) && s.is_bot(3));
+    }
+
+    #[test]
+    fn a_bot_flies_for_a_phone_that_goes_quiet() {
+        let mut s = Session::default();
+        s.gather(&[1]);
+        s.act(Action::Again);
+        s.crew.away[1] = true;
+        s.gather(&[]);
+        let from = s.sim.ship(0).at;
+        run(&mut s, 180);
+        assert!(s.sim.ship(0).at.distance(from) > 2.0);
+        assert_eq!(s.crew.ship(1), Some(0), "it is kept for it");
+        // Over, with nobody there, this screen's own hands play again.
+        while s.stage() != Stage::Over {
+            run(&mut s, 60);
         }
-        assert_eq!(seen, [1, 2, 3, 1]);
-        let two = Setup { people: 1, bots: 3 }.with_people(2);
-        assert_eq!(two, Setup { people: 2, bots: 2 });
-        assert_eq!(two.more_bots().bots, 0);
+        s.gather(&[]);
+        s.act(Action::Again);
+        assert_eq!((s.setup, s.is_party()), (Setup::ALONE, false));
     }
 
     #[test]
