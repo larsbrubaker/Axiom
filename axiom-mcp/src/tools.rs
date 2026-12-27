@@ -30,8 +30,10 @@ pub fn all() -> Vec<ToolDescriptor> {
             "required": ["ship"]
         }
     });
-    let games: Vec<&str> = Mode::ALL.iter().map(|m| m.short()).collect();
-    let game = json!({"type": "string", "enum": games, "description": "Default Keep Away. In a game of two sides bots fill both to four ships."});
+    let games: Vec<&str> = Mode::all()
+        .map(|m| m.mission().map_or(m.short(), |_| m.title()))
+        .collect();
+    let game = json!({"type": "string", "enum": games, "description": "Default Keep Away. In a game of two sides bots fill both to four ships. The last three are missions: no rivals, everyone on one side; with `ships` 0 a bot does them."});
     let picture = json!({"type": "boolean", "description": "Picture the screen at the end."});
     let tool = |name: &str, about: &str, properties: Value| {
         let schema = json!({"type": "object", "properties": properties});

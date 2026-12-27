@@ -263,20 +263,27 @@ impl Controller {
         }
         if self.is_heard() && between && self.face.ship.is_some() {
             let several = if self.face.bots == 1 { "" } else { "s" };
-            let (press, words) = match self.face.mode.is_teams() {
-                true => (Press::Side, "Swap side".to_string()),
-                false => (Press::Bots, format!("{} rival{several}", self.face.bots)),
+            let next = self.face.mode.next();
+            let (press, words) = match self.face.mode {
+                Mode::Flag => (Press::Side, "Swap side".to_string()),
+                // No rivals there: the way back to the games instead.
+                Mode::Mine(_) => (Press::Play(Mode::default()), "Games".into()),
+                _ => (Press::Bots, format!("{} rival{several}", self.face.bots)),
             };
-            let game = Press::Play(self.face.mode.next());
+            let onward = match next.mission() {
+                Some(_) => "Next mission",
+                None => "Next game",
+            };
+            let game = Press::Play(next);
             // Sideways, the plaque has the middle.
             if size.x > size.y {
                 let (x, y) = ((size.x - one.x) / 2.0, size.y * 0.42);
                 put(x, y, press, words, false);
-                put(x, y + one.y + edge, game, "Next game".into(), false);
+                put(x, y + one.y + edge, game, onward.into(), false);
             } else {
                 let x = |i: f32| edge + i * (one.x + (right - edge - 3.0 * one.x) / 3.0);
                 put(x(1.0), 0.0, press, words, false);
-                put(x(2.0), 0.0, game, "Next game".into(), false);
+                put(x(2.0), 0.0, game, onward.into(), false);
             }
         }
         out
@@ -353,9 +360,10 @@ impl Controller {
         let mode = self.face.mode;
         let tint = self.face.ship.map_or(CYAN, |s| ink(mode, s));
         let most = 5.0 * one;
-        let score = match mode.is_teams() {
-            true => format!("{} - {}", self.face.score, self.face.best),
-            false => self.face.score.to_string(),
+        let score = match mode {
+            Mode::Flag => format!("{} - {}", self.face.score, self.face.best),
+            Mode::Mine(_) => format!("{} / {}", self.face.score, self.face.best),
+            _ => self.face.score.to_string(),
         };
         let (big, small) = match (trouble, self.word, self.face.stage, self.face.ship) {
             (Some((what, why)), ..) => (what, why.to_string()),
@@ -369,12 +377,16 @@ impl Controller {
                     f if f.alarm => "Core taken",
                     f if f.out => "Out",
                     f if f.dead => "Stopped",
-                    _ if mode.is_teams() => "",
+                    _ if mode.is_teams() || mode.mission().is_some() => "",
                     _ => self.place(),
                 };
                 (score.as_str(), format!("{how}   {clock}"))
             }
             (.., Stage::Over, _) if mode.is_teams() => (self.ended(), score.clone()),
+            (.., Stage::Over, _) if mode.mission().is_some() => {
+                let done = self.face.score >= self.face.best;
+                (if done { "Done!" } else { "Not yet" }, score.clone())
+            }
             (.., Stage::Over, _) => (self.place(), format!("{score} points")),
         };
         let high = if small.is_empty() { -0.32 } else { -0.08 };

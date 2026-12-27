@@ -168,6 +168,7 @@ fn felt_by(session: &Session, ship: usize, event: &Event) -> Option<Tone> {
         Event::Knock { at, .. } => at.distance(session.sim.ship(ship).at) < 0.05,
         Event::Taken(side) | Event::Home(side) => side == ours,
         Event::Out { who, .. } => who == ship,
+        Event::Broke { .. } | Event::Burst(_) => true,
         Event::Blast { at, .. } => at.distance(session.sim.ship(ship).at) < NEAR,
         Event::Point { side, .. } if side != ours => {
             // Where others score off each other all the time, it is not news.
@@ -197,6 +198,7 @@ fn face(session: &Session, phone: usize) -> Face {
     let side = session.mode.side(ship);
     let score = rules.scores[side];
     let others = (0..rules.scores.len()).filter(|i| *i != side);
+    let best = others.map(|i| rules.scores[i]).max().unwrap_or(0);
     Face {
         ship: Some(ship),
         holds: hold.is_some(),
@@ -205,7 +207,7 @@ fn face(session: &Session, phone: usize) -> Face {
         dead: rules.dead[ship] > 0,
         bonus: rules.is_paying() && rules.owner == Some(ship),
         alarm: rules.lots.iter().any(|l| l.side() == Some(side) && !l.hung),
-        best: others.map(|i| rules.scores[i]).max().unwrap_or(0),
+        best: session.mode.mission().map_or(best, |m| m.goal),
         ahead: rules.scores.iter().filter(|s| **s > score).count() as u8,
         score,
         ..common

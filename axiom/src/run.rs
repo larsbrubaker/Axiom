@@ -2,6 +2,8 @@
 //! the simulation does not need to know: where things are between ticks, sparks, flames, and the
 //! camera, which keeps everyone who matters in the picture.
 
+use std::collections::BTreeMap;
+
 use agg_gui::color::Color;
 use gfg_drive::{FixedTicks, Steer};
 use gfg_scene::Camera;
@@ -12,24 +14,12 @@ use crate::bot::Bots;
 pub use crate::crew::Setup;
 use crate::crew::{Crew, Pilot, SHIPS};
 use crate::flight::{DT, RADIUS};
-use crate::grapple::Moving;
 use crate::hands::{Finger, Hands};
 use crate::mode::Mode;
-use crate::rules::{blast, ring, What};
+use crate::rules::{blast, What};
 use crate::sim::{Command, Event, Saved, Sim};
 use crate::wire::Stage;
 
-pub const FOV: f32 = 0.5;
-/// The nearest the camera comes: half the picture's shorter side, metres.
-const CLOSE: f32 = 5.6;
-/// Room kept round everyone.
-const MARGIN: f32 = 2.6;
-/// Room beside the outermost docks' middles, and on a picture taller than wide, which has none
-/// to spare: half a dock.
-const DOCK: f32 = 4.7;
-const NARROW: f32 = 2.0;
-/// How much of the picture's half height the scores along its top cover.
-const PLATES: f32 = 0.24;
 /// The most sparks there are at once.
 const MOST_SPARKS: usize = 90;
 
@@ -108,8 +98,6 @@ pub const BOOM: f32 = 0.55;
 const SAID: f32 = 1.8;
 /// Nothing moves this far in a tick: it was put there.
 const JUMP: f32 = 2.0;
-/// The nearest the camera comes where things fly at you.
-const WARY: f32 = 7.6;
 
 /// Where something is, now and a tick ago.
 #[derive(Clone, Copy, Debug)]
@@ -136,6 +124,8 @@ pub struct Session {
     pub booms: Vec<Boom>,
     /// What was last scored, in whose colour, and seconds since.
     pub said: Option<(String, usize, f32)>,
+    /// The fewest ticks each mission has been done in, by its game's number.
+    pub best: BTreeMap<u8, u32>,
     /// Seconds since the game began, or ended.
     pub age: f32,
     /// A camera a tool has put somewhere.
@@ -144,7 +134,7 @@ pub struct Session {
     ticks: FixedTicks,
     seen: Vec<Seen>,
     /// What the camera looks at and half the height it sees; `None` until it has looked once.
-    view: Option<(Vec2, f32)>,
+    pub(crate) view: Option<(Vec2, f32)>,
     seed: u32,
 }
 
@@ -176,6 +166,7 @@ impl Session {
             sparks: Vec::new(),
             booms: Vec::new(),
             said: None,
+            best: BTreeMap::new(),
             age: 0.0,
             eye: None,
             bots,
@@ -236,6 +227,12 @@ impl Session {
                 if self.mode != mode {
                     self.mode = mode;
                     self.arena = Arena::of(mode);
+                    // A mission has no rivals; the others are nothing without.
+                    self.setup = self.setup.with_people(self.setup.people);
+                }
+                if self.is_party() && !self.waiting {
+                    // It begins at once, and phones level themselves for it.
+                    self.round = self.round.wrapping_add(1);
                 }
             }
             Action::Side(ship) => self.crew.change_sides(ship),
@@ -312,7 +309,7 @@ impl Session {
     }
 
     /// Whether nobody plays: a show of bots.
-    fn is_show(&self) -> bool {
+    pub(crate) fn is_show(&self) -> bool {
         self.crew.pilots.iter().all(|p| *p == Pilot::Bot)
     }
 
@@ -363,6 +360,11 @@ impl Session {
         events.iter().for_each(|e| self.show(e));
         if self.sim.rules().is_over() && !over {
             self.age = 0.0;
+            if self.sim.rules().won {
+                let took = self.sim.rules().took;
+                let best = self.best.entry(self.mode.number()).or_insert(took);
+                *best = took.min(*best);
+            }
         }
         events
     }
@@ -399,13 +401,14 @@ impl Session {
             }
             Event::Point { side, by, points } => {
                 self.said = Some((self.praise(side, points), side, 0.0));
+                let drop = self.arena.drop.filter(|_| self.arena.gates.is_empty());
                 let base = self
                     .sim
                     .rules()
                     .lots
                     .iter()
                     .find(|l| l.side() == Some(side));
-                let at = base.map(|l| l.home).or(self.arena.hoop);
+                let at = base.map(|l| l.home).or(self.arena.hoop).or(drop);
                 let at = at.unwrap_or(self.at_now(by));
                 self.burst(at, 40, 7.0, Some(side));
             }
@@ -421,6 +424,21 @@ impl Session {
             }
             // Where it was: the simulation has put it aside.
             Event::Out { who, .. } => self.burst(self.seen[who].was, 34, 7.0, Some(who)),
+            // Where it was: it may be put aside already.
+            Event::Broke { at, what } => {
+                self.burst(at, 26, 5.0, None);
+                let words = match what {
+                    What::Ember => "One landed",
+                    _ => "It broke!",
+                };
+                self.said = Some((words.into(), 1, 0.0));
+            }
+            Event::Burst(gate) => {
+                let gate = self.arena.gates[gate].at;
+                for up in [-2.0, -1.0, 0.0, 1.0, 2.0] {
+                    self.burst(gate + Vec2::Y * up, 14, 8.0, None);
+                }
+            }
             Event::Taken(_) | Event::Call(_) => {}
         }
     }
@@ -434,6 +452,15 @@ impl Session {
             Mode::Sumo => format!("{name} takes the round"),
             Mode::Bombs => format!("{name} got one"),
             Mode::Flag | Mode::KeepAway => format!("Point to {name}"),
+            Mode::Mine(_) => {
+                let done = self.sim.rules().scores[0];
+                let goal = self.mode.mission().map_or(0, |m| m.goal);
+                match goal.saturating_sub(done) {
+                    0 => "All done!".into(),
+                    1 => "One to go!".into(),
+                    n => format!("{n} to go"),
+                }
+            }
         }
     }
 
@@ -512,106 +539,6 @@ impl Session {
         });
     }
 
-    /// Before anyone flies: the docks, low in the picture, the game's name over them.
-    fn docked(&self, aspect: f32) -> (Vec2, f32) {
-        if let Some(middle) = self.arena.circle {
-            // The whole ring, below the words.
-            const SHARE: f32 = 0.54;
-            let half = ring(0) / SHARE.min(aspect * 0.96);
-            let up = (half - ring(0)).max(0.0) - half * 0.03;
-            return (middle + Vec2::Y * up.min(half * (1.0 - SHARE)), half);
-        }
-        // An upright picture has no room for both sides of a wide arena: there it is the side of
-        // whoever is here.
-        let mine = (0..self.sim.ships().len()).find(|i| !self.is_bot(*i));
-        let side = mine.filter(|_| self.mode.is_teams() && aspect < 1.0);
-        let starts = (self.arena.starts.iter().enumerate())
-            .filter(|(i, _)| side.is_none_or(|s| i % 2 == s % 2))
-            .map(|(_, at)| at);
-        let (low, high) = starts.fold((Vec2::INFINITY, Vec2::NEG_INFINITY), |(l, h), p| {
-            (l.min(*p), h.max(*p))
-        });
-        let half = ((high.x - low.x) / 2.0 + if aspect < 1.0 { NARROW } else { DOCK }) / aspect;
-        let half = half.max(CLOSE * 0.95);
-        ((low + high) / 2.0 + Vec2::Y * half * 0.37, half)
-    }
-
-    /// The middle and half height of the picture that has everyone in it: what is loose, and
-    /// whoever a person flies, and a little of where each is going.
-    fn frame(&self, aspect: f32) -> (Vec2, f32) {
-        if let (Some(middle), true) = (self.arena.circle, self.stage() != Stage::Lobby) {
-            // The whole ring, from first to last, under the scores.
-            let half = (ring(0) + 0.7) / aspect.min(1.0 - PLATES / 2.0);
-            let up = if aspect < 1.0 { 0.0 } else { PLATES / 2.0 };
-            return (middle + Vec2::Y * half * up, half);
-        }
-        if self.stage() == Stage::Lobby {
-            return self.docked(aspect);
-        }
-        let ships = self.sim.ships().len();
-        let flown = |i: &usize| !self.is_bot(*i) || self.is_show();
-        let there = |i: &usize| self.sim.rules().is_in(*i);
-        let people = (0..ships).filter(|i| flown(i) && there(i));
-        let lots = self.sim.rules().lots.iter().enumerate();
-        let loose = lots
-            .filter(|(_, l)| l.is_loose())
-            .map(|(i, _)| self.sim.thing(i));
-        let fixed = self.arena.hoop.map(|at| Moving { at, v: Vec2::ZERO });
-        let mut all = (people.map(|i| self.sim.ship(i)))
-            .chain(loose)
-            .chain(fixed)
-            .peekable();
-        if let (None, Some(view)) = (all.peek(), self.view) {
-            // Whoever it follows is out for a moment.
-            return view;
-        }
-        let (low, high) = all
-            .flat_map(|m| [m.at, m.at + m.v * 0.3])
-            .fold((Vec2::INFINITY, Vec2::NEG_INFINITY), |(l, h), p| {
-                (l.min(p), h.max(p))
-            });
-        let half = (high - low) / 2.0 + MARGIN;
-        let close = if self.mode == Mode::Bombs {
-            WARY
-        } else {
-            CLOSE
-        };
-        let least = close / aspect.min(1.0);
-        let half = (half.y * (1.0 + PLATES / 2.0))
-            .max(half.x / aspect)
-            .max(least);
-        // Never further than the whole arena.
-        let (floor, mut top) = self.arena.bounds();
-        let whole = (top - floor) / 2.0 - 1.5;
-        let half = half.min(whole.y.max(whole.x / aspect));
-        // Nor past its edge, where there is nothing to see.
-        let room = ((top - floor) / 2.0 - Vec2::new(half * aspect, half)).max(Vec2::ZERO);
-        // The scores are along the top: what is up there is seen under them.
-        top.y += half * PLATES;
-        let middle = (top + floor) / 2.0;
-        let room = room + Vec2::Y * half * PLATES / 2.0;
-        let at = ((low + high) / 2.0 + Vec2::Y * half * PLATES / 2.0)
-            .clamp(middle - room, middle + room);
-        (at, half)
-    }
-
-    pub fn camera(&self) -> Camera {
-        if let Some(eye) = self.eye {
-            return eye;
-        }
-        let (at, half) = self.view.unwrap_or((Vec2::ZERO, 18.0));
-        let far = half / (FOV / 2.0).tan();
-        // A little from below, so that up the screen is up, and rock has a side to it.
-        let away = Vec3::new(0.0, -0.09, 1.0).normalize() * far;
-        Camera {
-            eye: at.extend(0.0) + away,
-            target: at.extend(0.0),
-            fov_y: FOV,
-            near: far * 0.3,
-            far: far + 30.0,
-        }
-    }
-
     /// How far into the next tick the picture is.
     fn between(&self, i: usize) -> Vec2 {
         let s = self.seen[i];
@@ -640,14 +567,16 @@ impl Session {
     }
 }
 
-/// Sides are always full: bots make up what people do not.
+/// Sides are always full: bots make up what people do not. Missions have none.
 fn filled(mode: Mode, setup: Setup) -> Setup {
-    match mode.is_teams() {
-        true => Setup {
+    match mode {
+        Mode::Flag => Setup {
             bots: SHIPS - setup.people.min(SHIPS),
             ..setup
         },
-        false => setup,
+        // Everyone is on the same side, and it is theirs to do.
+        Mode::Mine(_) if setup.people > 0 => Setup { bots: 0, ..setup },
+        _ => setup,
     }
 }
 
@@ -725,6 +654,43 @@ mod tests {
         assert_eq!(s.stage(), Stage::Lobby);
         s.act(Action::Play(Mode::KeepAway));
         assert_eq!((s.sim.things(), s.sim.rules().scores.len()), (1, 4));
+    }
+
+    #[test]
+    fn a_mission_is_done_alone_or_together_and_leads_to_the_next() {
+        let mut s = Session::default();
+        s.act(Action::Play(Mode::Mine(0)));
+        assert_eq!((s.setup.bots, s.sim.ships().len()), (0, 1));
+        s.act(Action::People);
+        assert_eq!((s.sim.ships().len(), s.sim.rules().scores.len()), (2, 1));
+        // Every crystal straight into the furnace.
+        s.given = Some(vec![Command::default(); 2]);
+        let furnace = s.arena.drop.unwrap();
+        let ships = s.sim.ships().len();
+        for i in 0..s.sim.things() {
+            let at = s.sim.thing(i).at;
+            s.sim.place(0, at + Vec2::X * 1.9, Vec2::ZERO);
+            for button in [false, true, false] {
+                s.given = Some(vec![Command::new(Vec2::ZERO, button)]);
+                s.step();
+            }
+            // Put down there, off the beam.
+            s.sim.place(0, furnace + Vec2::X * 3.0, Vec2::ZERO);
+            s.sim.place(ships + i, furnace, Vec2::ZERO);
+            s.step();
+        }
+        assert!(
+            s.stage() == Stage::Over && s.sim.rules().won,
+            "{:?}",
+            s.sim.rules()
+        );
+        assert_eq!(s.best.get(&s.mode.number()), Some(&s.sim.rules().took));
+        s.act(Action::Play(s.mode.next()));
+        assert_eq!((s.mode, s.stage()), (Mode::Mine(1), Stage::Lobby));
+        // Back among the games there is somebody to play against.
+        s.act(Action::People);
+        s.act(Action::Play(Mode::KeepAway));
+        assert_eq!((s.setup.people, s.setup.bots), (1, 1));
     }
 
     #[test]

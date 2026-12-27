@@ -12,12 +12,16 @@
 //! - `hoop x y`: the middle of a hoop to throw a ball down through; its rim is solid.
 //! - `circle x y`: the middle of the ring nobody may touch.
 //! - `bomb x y`, `big x y`, `emp x y`: where one hangs.
+//! - `drop x y`: the furnace or the cooler, where a mission's things are brought.
+//! - `crystal x y`, `ram x y`, `vent x y`: one to haul, the one to throw, where embers fall from.
+//! - `gate x y  x y ...`: a gate, like a pad.
 //! - `via x y`: a way round that the second ship of a side may take: not the shortest.
 //! - `zone x y ...`: the outline of where the ball earns the bonus; `ring x y`: the ring round it.
 //! - `light x y z  reach strength  r g b`: a lamp in the cavern, for the picture only.
 
 use glam::{Vec2, Vec3};
 
+use crate::mission::Job;
 use crate::mode::Mode;
 use crate::rules::{Field, Lot, What, RIM};
 
@@ -51,6 +55,11 @@ pub struct Arena {
     pub hoop: Option<Vec2>,
     pub circle: Option<Vec2>,
     pub bombs: Vec<(What, Vec2)>,
+    /// A mission's things, where they are brought, where embers fall from, and its gates.
+    pub cargo: Vec<(What, Vec2)>,
+    pub drop: Option<Vec2>,
+    pub vents: Vec<Vec2>,
+    pub gates: Vec<Fixture>,
     /// The two ends of the hoop's rim, as it is cut by the ships' plane.
     rim: Vec<Outline>,
     pub zone: Outline,
@@ -78,16 +87,25 @@ impl Arena {
             Mode::Hoops => HIGH_COURT,
             Mode::Sumo => THE_CIRCLE,
             Mode::Bombs => POWDER_KEEP,
+            Mode::Mine(_) => mode.mission().map_or(ROUND_ONE, |m| m.level),
         };
         Arena::read(text).expect("a level that ships with the game reads")
     }
 
     /// What is loose in it at the start.
     pub fn lots(&self, mode: Mode) -> Vec<Lot> {
+        /// Embers at a time.
+        const EMBERS: usize = 3;
+        let all = |things: &[(What, Vec2)]| things.iter().map(|b| Lot::new(b.0, b.1)).collect();
         match mode {
+            Mode::Mine(_) if mode.mission().is_some_and(|m| m.job == Job::Embers) => {
+                let vents = self.vents.iter().take(EMBERS);
+                vents.map(|at| Lot::new(What::Ember, *at)).collect()
+            }
+            Mode::Mine(_) => all(&self.cargo),
             Mode::KeepAway | Mode::Hoops => vec![Lot::new(What::Ball, self.ball)],
             Mode::Sumo => Vec::new(),
-            Mode::Bombs => self.bombs.iter().map(|b| Lot::new(b.0, b.1)).collect(),
+            Mode::Bombs => all(&self.bombs),
             Mode::Flag => (self.cores.iter().enumerate())
                 .map(|(side, home)| Lot::new(What::Core(side), *home))
                 .collect(),
@@ -100,6 +118,9 @@ impl Arena {
             zone: self.zone.clone(),
             hoop: self.hoop,
             ring: self.circle,
+            drop: self.drop,
+            vents: self.vents.clone(),
+            gates: self.gates.iter().map(|g| g.outline.clone()).collect(),
         }
     }
 
@@ -158,6 +179,11 @@ impl Arena {
                 "bomb" => arena.bombs.push((What::Bomb, point()?)),
                 "big" => arena.bombs.push((What::BigBomb, point()?)),
                 "emp" => arena.bombs.push((What::Emp, point()?)),
+                "crystal" => arena.cargo.push((What::Crystal, point()?)),
+                "ram" => arena.cargo.push((What::Ram, point()?)),
+                "drop" => arena.drop = Some(point()?),
+                "vent" => arena.vents.push(point()?),
+                "gate" => arena.gates.push(fixture()?),
                 "zone" => arena.zone = points(&n)?,
                 "ring" => arena.ring = Some(point()?),
                 "light" => match n[..] {
@@ -275,7 +301,7 @@ mod tests {
 
     #[test]
     fn every_game_has_a_place_with_all_it_needs() {
-        for mode in Mode::ALL {
+        for mode in Mode::all() {
             let (a, lots) = (Arena::of(mode), Arena::of(mode).lots(mode));
             assert_eq!(a.starts.len(), 4, "{mode:?}");
             for at in a.starts.iter().chain(lots.iter().map(|l| &l.home)) {

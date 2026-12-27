@@ -2,6 +2,7 @@
 //! played in teams, and how long it lasts. `rules` says how each is won.
 
 use crate::flight::HZ;
+use crate::mission::{Mission, MISSIONS};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mode {
@@ -16,6 +17,8 @@ pub enum Mode {
     Sumo,
     /// Bombs.
     Bombs,
+    /// A mission down the mine, everybody together: which of `MISSIONS`.
+    Mine(u8),
 }
 
 /// A ship's name and colour, sRGB.
@@ -36,7 +39,8 @@ const TEAMS: [Seat; 4] = [
 ];
 
 impl Mode {
-    pub const ALL: [Mode; 5] = [
+    /// The games against each other.
+    pub const GAMES: [Mode; 5] = [
         Mode::KeepAway,
         Mode::Flag,
         Mode::Hoops,
@@ -44,18 +48,35 @@ impl Mode {
         Mode::Bombs,
     ];
 
+    /// Those, and every mission.
+    pub fn all() -> impl Iterator<Item = Mode> + Clone {
+        let missions = (0..MISSIONS.len()).map(|i| Mode::Mine(i as u8));
+        Mode::GAMES.into_iter().chain(missions)
+    }
+
+    pub fn mission(self) -> Option<&'static Mission> {
+        match self {
+            Mode::Mine(i) => MISSIONS.get(usize::from(i)),
+            _ => None,
+        }
+    }
+
     pub fn next(self) -> Mode {
-        let at = Mode::ALL.iter().position(|m| *m == self).unwrap_or(0);
-        Mode::ALL[(at + 1) % Mode::ALL.len()]
+        let mut after = Mode::all().skip_while(|m| *m != self).skip(1);
+        after.next().unwrap_or_default()
     }
 
     /// Its number in messages, and back.
     pub fn number(self) -> u8 {
-        self as u8
+        const FIRST: u8 = 16;
+        match self {
+            Mode::Mine(i) => FIRST + i,
+            game => Mode::GAMES.iter().position(|m| *m == game).unwrap_or(0) as u8,
+        }
     }
 
     pub fn of(number: u8) -> Option<Mode> {
-        Mode::ALL.into_iter().find(|m| m.number() == number)
+        Mode::all().find(|m| m.number() == number)
     }
 
     pub fn title(self) -> &'static str {
@@ -65,6 +86,7 @@ impl Mode {
             Mode::Hoops => "Basketball",
             Mode::Sumo => "Sumo",
             Mode::Bombs => "Death Match",
+            Mode::Mine(_) => self.mission().map_or("", |m| m.name),
         }
     }
 
@@ -76,6 +98,7 @@ impl Mode {
             Mode::Hoops => "Hoops",
             Mode::Sumo => "Sumo",
             Mode::Bombs => "Bombs",
+            Mode::Mine(_) => "The Mine",
         }
     }
 
@@ -87,6 +110,7 @@ impl Mode {
             Mode::Hoops => "Down through the hoop. Throw from further for more. First to ten.",
             Mode::Sumo => "Do not touch the ring. Grab the others and throw them at it.",
             Mode::Bombs => "Grab a bomb, wind it up, throw it at somebody. First to ten.",
+            Mode::Mine(_) => self.mission().map_or("", |m| m.how),
         }
     }
 
@@ -98,6 +122,7 @@ impl Mode {
     pub fn length(self) -> u32 {
         match self {
             Mode::KeepAway => 90 * HZ,
+            Mode::Mine(_) => self.mission().map_or(180, |m| m.seconds) * HZ,
             _ => 180 * HZ,
         }
     }
@@ -118,19 +143,19 @@ impl Mode {
 
     /// The side a seat is on. In teams the first seat of each side gives it its name and colour.
     pub fn side(self, who: usize) -> usize {
-        if self.is_teams() {
-            who % 2
-        } else {
-            who
+        match self {
+            Mode::Flag => who % 2,
+            Mode::Mine(_) => 0,
+            _ => who,
         }
     }
 
     /// How many sides `ships` make.
     pub fn sides(self, ships: usize) -> usize {
-        if self.is_teams() {
-            2
-        } else {
-            ships
+        match self {
+            Mode::Flag => 2,
+            Mode::Mine(_) => 1,
+            _ => ships,
         }
     }
 }
@@ -142,7 +167,7 @@ mod tests {
     #[test]
     fn they_go_round_and_their_numbers_come_back() {
         let mut mode = Mode::default();
-        for _ in Mode::ALL {
+        for _ in Mode::all() {
             assert_eq!(Mode::of(mode.number()), Some(mode));
             mode = mode.next();
         }

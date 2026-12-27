@@ -4,7 +4,8 @@ Round ships in asteroid caverns, stealing heavy things from each other on grappl
 Hailey (2006 to 2007) brought back on Great Friends Games' engine.
 
 **Status: growing.** It is played at https://greatfriendsgames.com/axiom, by up to four: people at one
-keyboard, up to four phones as controllers, bots for the rest. Five games, all on their own ground. No single player yet. The plan is `Docs/axiom` in the
+keyboard, up to four phones as controllers, bots for the rest. Five games against each other, and the first
+three missions of a mine to be done alone or together, all on their own ground. The plan is `Docs/axiom` in the
 GreatFriendsGames repo.
 
 ## Playing
@@ -29,6 +30,15 @@ again, G changes the game, B the bots, P the people.
 | **Basketball** | One hoop for everybody. The ball is yours until it bounces or somebody takes it; down through the hoop it scores one from close by, two or three from further out. First to ten |
 | **Sumo** | Touch the ring of light and you are out. Beams take hold of ships here: wind somebody up and throw them at it. The ring closes in. The last one in has the round; first to three |
 | **Death Match** | Taking a bomb primes it. Thrown, it goes off on the first ship or hard knock, or in three seconds. A point for each ship it catches, one off for your own. The big one reaches much further, and the EMP stops everybody else's engine. First to ten |
+
+**The Mine** is missions against the clock, for one, or for everybody on the same side. Each is one job, with
+a bronze, silver or gold medal for how long it took. `axiom/src/mission.rs` lists them.
+
+| Mission | The job |
+|---|---|
+| **Glass Harvest** | Haul four crystals into the furnace. A hard knock breaks one, and it grows again where it was |
+| **Knock Knock** | Wind up the ram and break four gates with it. Harder throws take fewer |
+| **Hot Rain** | Catch eight embers as they fall from the roof and drop them in the cooler. Five on the ground and it is over |
 
 ## Running it
 

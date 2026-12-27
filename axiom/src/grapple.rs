@@ -84,6 +84,30 @@ pub const BIG_BOMB: Kind = Kind {
     ..KEEP_AWAY_BALL
 };
 
+/// Light and easily broken.
+pub const CRYSTAL: Kind = Kind {
+    radius: 0.42,
+    bounce: 0.2,
+    ..KEEP_AWAY_BALL
+};
+
+/// What breaks gates: heavy, and it can be thrown hard.
+pub const RAM: Kind = Kind {
+    radius: 0.52,
+    mass: 0.75,
+    bounce: 0.25,
+    wind_to: 10.5,
+    wind_force: 9.0,
+    kick: 0.5,
+    ..KEEP_AWAY_BALL
+};
+
+pub const EMBER: Kind = Kind {
+    radius: 0.40,
+    bounce: 0.1,
+    ..KEEP_AWAY_BALL
+};
+
 /// A ship on another's beam. Two of a weight swing round each other.
 pub const SHIP: Kind = Kind {
     radius: crate::flight::RADIUS,

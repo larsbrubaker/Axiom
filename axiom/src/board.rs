@@ -8,6 +8,7 @@ use glam::Vec2;
 
 use crate::crew::Pilot;
 use crate::hud::{plate, text, unit, Button, CYAN, INK, PAPER, SHADE};
+use crate::mission::MISSIONS;
 use crate::mode::Mode;
 use crate::party::Party;
 use crate::run::{Action, Session};
@@ -102,6 +103,12 @@ pub fn buttons(session: &Session, size: Vec2, room: Room) -> Vec<Button<Action>>
     let last = Pilot::Here(setup.people.max(1) - 1);
     let pilots = session.crew.pilots.iter();
     let change = match pilots.clone().position(|p| *p == last) {
+        _ if session.mode.mission().is_some() => {
+            let all = MISSIONS.len();
+            let at = Mode::all().position(|m| m == session.mode).unwrap_or(0) - Mode::GAMES.len();
+            let next = Mode::Mine(((at + 1) % all) as u8);
+            Some((Action::Play(next), format!("Mission {}", at + 1), false))
+        }
         _ if !session.mode.is_teams() => Some(rivals),
         Some(ship) => {
             let words = match setup.people {
@@ -116,9 +123,12 @@ pub fn buttons(session: &Session, size: Vec2, room: Room) -> Vec<Button<Action>>
         }
         None => None,
     };
-    let modes: Vec<_> = Mode::ALL
-        .iter()
-        .map(|m| (Action::Play(*m), m.short().to_string(), *m == session.mode))
+    let mine = session
+        .mode
+        .mission()
+        .map_or(Mode::Mine(0), |_| session.mode);
+    let modes: Vec<_> = (Mode::GAMES.into_iter().chain([mine]))
+        .map(|m| (Action::Play(m), m.short().to_string(), m == session.mode))
         .collect();
     let steers = STEERS.map(|(steer, name, _)| {
         let on = session.hands.picked && session.hands.steer() == steer;

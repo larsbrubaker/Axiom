@@ -8,11 +8,13 @@ mod bombs;
 mod flag;
 mod hoops;
 mod keep_away;
+mod mine;
 mod sumo;
 
 pub use bombs::{blast, Blast};
 pub use flag::BASE;
 pub use hoops::RIM;
+pub use mine::{DROP, GATE};
 pub use sumo::ring;
 
 use glam::Vec2;
@@ -47,11 +49,22 @@ pub enum What {
     BigBomb,
     /// One that stops engines and beams, and hurts nobody.
     Emp,
+    /// To be hauled, and easily broken.
+    Crystal,
+    /// To break gates with.
+    Ram,
+    /// Hot, and falling.
+    Ember,
 }
 
 impl What {
     pub fn is_bomb(self) -> bool {
         matches!(self, What::Bomb | What::BigBomb | What::Emp)
+    }
+
+    /// Whether it is what a mission is about.
+    pub fn is_work(self) -> bool {
+        matches!(self, What::Crystal | What::Ram | What::Ember)
     }
 }
 
@@ -67,6 +80,8 @@ pub struct Lot {
     pub idle: u32,
     /// Ticks until there is one again: it has gone off.
     pub gone: u32,
+    /// How many there have been before this one.
+    pub turn: u32,
 }
 
 impl Lot {
@@ -78,6 +93,7 @@ impl Lot {
             last: None,
             idle: 0,
             gone: 0,
+            turn: 0,
         }
     }
 
@@ -104,6 +120,10 @@ pub struct Field {
     pub hoop: Option<Vec2>,
     /// The middle of the ring nobody may touch.
     pub ring: Option<Vec2>,
+    /// Where things are to be brought, where embers fall from, and the gates' outlines.
+    pub drop: Option<Vec2>,
+    pub vents: Vec<Vec2>,
+    pub gates: Vec<Outline>,
 }
 
 /// Where everything is at the end of a tick, whose beam each thing is on, and how hard each was
@@ -144,6 +164,12 @@ pub struct Rules {
     /// Where the ball was let go of, and where it was a tick ago.
     from: Vec2,
     was: Vec2,
+    /// On a mission: what each gate still stands, how much was lost, ticks it has taken, and
+    /// whether it is done.
+    pub gates: Vec<u32>,
+    pub lost: u32,
+    pub took: u32,
+    pub won: bool,
 }
 
 impl Rules {
@@ -166,6 +192,10 @@ impl Rules {
             linger: 0,
             bonus: false,
             from: Vec2::ZERO,
+            gates: Vec::new(),
+            lost: 0,
+            took: 0,
+            won: false,
         }
     }
 
@@ -241,6 +271,11 @@ impl Rules {
             Mode::Hoops => self.hoops(seen, field, events),
             Mode::Sumo => self.sumo(seen, field, events),
             Mode::Bombs => self.bombs(seen, events),
+            Mode::Mine(_) => {
+                if let Some(mission) = self.mode.mission() {
+                    self.mine(mission, seen, field, events);
+                }
+            }
         }
         if self.running && !self.is_over() {
             self.left -= 1;

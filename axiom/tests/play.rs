@@ -216,7 +216,7 @@ fn a_core_brought_home_scores_and_is_back_at_its_own_base_at_once() {
 
 #[test]
 fn every_game_can_be_saved_and_gone_back_to() {
-    for mode in Mode::ALL {
+    for mode in Mode::all() {
         let arena = Arena::of(mode);
         let mut sim = Sim::new(&arena, mode, 4);
         let mut bots = Bots::new(&arena);

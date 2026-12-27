@@ -19,13 +19,14 @@ use box2d_rust::world::{world_step, World};
 use box2d_rust::BodyId;
 use glam::Vec2;
 
-use crate::arena::Arena;
+use crate::arena::{Arena, Fixture};
 use crate::flight::{self, fly, DT};
 use crate::grapple::{
-    best, swirl, Aimed, Kind, Moving, Pair, BIG_BOMB, BOMB, CORE, KEEP_AWAY_BALL, SAMPLES, SHIP,
+    best, swirl, Aimed, Kind, Moving, Pair, BIG_BOMB, BOMB, CORE, CRYSTAL, EMBER, KEEP_AWAY_BALL,
+    RAM, SAMPLES, SHIP,
 };
 use crate::mode::Mode;
-use crate::rules::{blast, Call, Field, Rules, Seen, What};
+use crate::rules::{blast, Call, Field, Rules, Seen, What, GATE};
 
 /// The physics' own steps in a tick.
 const SUBSTEPS: i32 = 4;
@@ -43,6 +44,8 @@ const NUDGE: f32 = 0.25;
 const HELD: u32 = 150;
 /// How quickly something hung up is drawn back to its hook when it is nudged, a second.
 const HOOK: f32 = 6.0;
+/// How much of its weight an ember nobody has touched falls with.
+const FLOATS: f32 = 0.3;
 /// A change of speed that is worth hearing.
 const KNOCK: f32 = 0.8;
 
@@ -110,6 +113,13 @@ pub enum Event {
         who: usize,
         by: Option<usize>,
     },
+    /// Something is broken, or burnt out.
+    Broke {
+        at: Vec2,
+        what: What,
+    },
+    /// A gate has given way.
+    Burst(usize),
     Call(Call),
 }
 
@@ -169,6 +179,7 @@ pub struct Sim {
     world: World,
     /// The ships' bodies, then the things'.
     bodies: Vec<BodyId>,
+    gates: Vec<BodyId>,
     kinds: Vec<Kind>,
     now: Now,
     starts: Vec<Vec2>,
@@ -215,7 +226,19 @@ fn kind_of(what: What) -> Kind {
         What::Core(_) => CORE,
         What::Bomb | What::Emp => BOMB,
         What::BigBomb => BIG_BOMB,
+        What::Crystal => CRYSTAL,
+        What::Ram => RAM,
+        What::Ember => EMBER,
     }
+}
+
+/// Something solid that stands still.
+fn wall(world: &mut World, body: BodyId, outline: &[Vec2]) {
+    let mut chain = default_chain_def();
+    chain.points = outline.iter().copied().map(vec).collect();
+    chain.materials = vec![surface(0.0)];
+    chain.is_loop = true;
+    create_chain(world, body, &chain);
 }
 
 /// Where a body waits that is not there: far from any arena, and from the others.
@@ -236,12 +259,15 @@ impl Sim {
         let mut world = World::new(&def);
         let ground = create_body(&mut world, &default_body_def());
         for outline in arena.solids() {
-            let mut chain = default_chain_def();
-            chain.points = outline.iter().copied().map(vec).collect();
-            chain.materials = vec![surface(0.0)];
-            chain.is_loop = true;
-            create_chain(&mut world, ground, &chain);
+            wall(&mut world, ground, outline);
         }
+        // Each a body of its own, so that it can be taken away.
+        let gate = |g: &Fixture| {
+            let body = create_body(&mut world, &default_body_def());
+            wall(&mut world, body, &g.outline);
+            body
+        };
+        let gates: Vec<BodyId> = arena.gates.iter().map(gate).collect();
         let starts: Vec<Vec2> = arena.starts[..players].to_vec();
         let mut bodies: Vec<BodyId> = starts
             .iter()
@@ -265,14 +291,17 @@ impl Sim {
             next: 0,
             button: false,
         };
+        let mut rules = Rules::new(mode, players, lots);
+        rules.gates = vec![GATE; gates.len()];
         Sim {
             world,
             bodies,
+            gates,
             kinds,
             now: Now {
                 tick: 0,
                 ships: vec![ship; players],
-                rules: Rules::new(mode, players, lots),
+                rules,
             },
             starts,
             field: arena.field(),
@@ -380,6 +409,9 @@ impl Sim {
             } else if lot.hung && self.holder(i).is_none() {
                 let thing = before[ships + i];
                 change[ships + i] = (lot.home - thing.at) * HOOK - thing.v;
+            } else if lot.what == What::Ember && lot.last.is_none() {
+                // Until somebody has had it, it falls slowly enough to be got to.
+                change[ships + i] *= FLOATS;
             }
         }
         for (i, body) in self.bodies.iter().enumerate() {
@@ -418,8 +450,13 @@ impl Sim {
         let from = self.events.len();
         (self.now.rules).step(&seen, &self.field, &mut self.events);
         for i in from..self.events.len() {
-            if let Event::Blast { at, what, .. } = self.events[i] {
-                self.blow(at, what);
+            match self.events[i] {
+                Event::Blast { at, what, .. } => self.blow(at, what),
+                Event::Burst(gate) => {
+                    let (id, out) = (self.gates[gate], aside(self.bodies.len() + gate));
+                    body_set_transform(&mut self.world, id, vec(out), ROT_IDENTITY);
+                }
+                _ => {}
             }
         }
         self.settle_ships(&out);
@@ -428,6 +465,9 @@ impl Sim {
             let lot = self.now.rules.lots[i];
             let body = self.now.ships.len() + i;
             if lot.gone > 0 {
+                if let Some(who) = holders[i] {
+                    self.now.ships[who].hold = None;
+                }
                 if thing.at != aside(body) {
                     self.place(body, aside(body), Vec2::ZERO);
                 }
@@ -660,6 +700,8 @@ impl Sim {
             .iter()
             .chain(&rules.dead)
             .chain(&rules.slips)
+            .chain(&rules.gates)
+            .chain([&rules.lost, &rules.took])
             .for_each(|n| eat(*n));
         eat(rules.rounds);
         eat(rules.round);

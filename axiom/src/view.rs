@@ -158,7 +158,11 @@ impl State {
             Key::Char('r' | 'R') if self.session.stage() != Stage::Lobby => {
                 self.session.act(Action::Again)
             }
-            Key::Enter if offered(self, Action::Again) => self.session.act(Action::Again),
+            Key::Enter if self.session.stage() == Stage::Over || offered(self, Action::Again) => {
+                let all = hud::buttons(&self.session, self.size, self.room());
+                let lit = all.iter().rfind(|b| b.lit).map(|b| b.action);
+                self.session.act(lit.unwrap_or(Action::Again))
+            }
             Key::Char('g' | 'G') if self.session.stage() == Stage::Lobby => {
                 let next = self.session.mode.next();
                 self.session.act(Action::Play(next))

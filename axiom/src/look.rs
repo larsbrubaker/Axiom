@@ -13,6 +13,7 @@ use crate::mode::Mode;
 use crate::parts::{Parts, ShipParts};
 use crate::rules::{blast, ring, What};
 use crate::run::{Boom, Looks, Session, BOOM};
+use crate::works;
 
 pub const CYAN: u32 = 0x4FD8FF;
 const HOT: u32 = 0xFFB45A;
@@ -69,9 +70,11 @@ pub fn toy(session: &Session, set: &Parts, aspect: f32) -> Toy {
     bases(session, set, &mut parts);
     let rules = session.sim.rules();
     hazards(session, set, &mut parts);
+    works::draw(session, set, &mut parts);
     let balls = (0..session.sim.things()).filter_map(|i| {
         let what = rules.lots[i].what;
-        if rules.lots[i].gone > 0 || matches!(what, What::Bomb | What::BigBomb) {
+        let ball = matches!(what, What::Ball | What::Core(_) | What::Emp);
+        if rules.lots[i].gone > 0 || !ball {
             return None;
         }
         let caged = what != What::Ball;
@@ -156,7 +159,7 @@ pub fn lights(session: &Session) -> Lights {
     }
     let strong = if rules.is_paying() { 1.6 } else { 1.0 };
     for (i, lot) in rules.lots.iter().enumerate() {
-        if lot.gone > 0 {
+        if lot.gone > 0 || lot.what.is_work() {
             continue;
         }
         let ball = session.thing_at(i).extend(0.3);
@@ -231,6 +234,7 @@ pub fn lights(session: &Session) -> Lights {
     }
     glows.append(&mut glares);
     l.glows = glows;
+    works::lights(session, &mut l);
     l
 }
 

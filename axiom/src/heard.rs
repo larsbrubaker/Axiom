@@ -72,6 +72,8 @@ pub fn tone(event: &Event) -> Option<Tone> {
             _ => 0.4,
         }),
         Event::Out { .. } => Tone::Out,
+        Event::Broke { .. } => Tone::Lost,
+        Event::Burst(_) => Tone::Blast(0.7),
         Event::Call(Call::Bell) => Tone::Bell,
         Event::Call(Call::Beep) => Tone::Beep,
         Event::Call(Call::Over) => Tone::Over,

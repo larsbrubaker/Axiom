@@ -10,6 +10,7 @@ use gfg_toy::{Material, Mesh, MeshId, ToyRenderer};
 use glam::{Quat, Vec2, Vec3};
 
 use crate::arena::{Arena, Fixture};
+use crate::works::Works;
 use crate::{base, cavern, dock, hazards};
 
 /// How far past the arena's edge rock goes on: as far as a wide screen sees.
@@ -37,6 +38,7 @@ pub struct Parts {
     pub bomb: MeshId,
     pub bomb_lights: MeshId,
     pub clamp: MeshId,
+    pub works: Works,
     pub ship: ShipParts,
     /// A bar along x, a unit long and a unit in radius.
     pub bar: MeshId,
@@ -356,6 +358,7 @@ impl Parts {
             bomb: renderer.add(bomb),
             bomb_lights: renderer.add(bomb_lights),
             clamp: renderer.add(hazards::clamp()),
+            works: Works::new(renderer),
             ship: ShipParts::new(renderer),
             bar: renderer.add(bar()),
             dot: renderer.add(dot),

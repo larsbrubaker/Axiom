@@ -7,6 +7,7 @@ use agg_gui::Color;
 use glam::Vec2;
 
 use crate::board::{self, Room};
+use crate::brief;
 use crate::flight::HZ;
 use crate::run::{ink, Action, Session};
 use crate::wire::Stage;
@@ -59,13 +60,22 @@ pub fn buttons(session: &Session, size: Vec2, room: Room) -> Vec<Button<Action>>
         Stage::Over => {
             let u = unit(size);
             let one = Vec2::new(132.0, 40.0) * u;
-            vec![Button {
-                at: Vec2::new((size.x - one.x) / 2.0, size.y * 0.5 - 88.0 * u),
+            // A mission done leads on to the next.
+            let next = (session.sim.rules().won).then(|| session.mode.next());
+            let next = next.filter(|m| m.mission().is_some());
+            let mut all = vec![(Action::Again, "Play again")];
+            all.extend(next.map(|m| (Action::Play(m), "Next mission")));
+            let (n, apart) = (all.len() as f32, one.x + 14.0 * u);
+            let left = (size.x - n * apart + 14.0 * u) / 2.0;
+            let last = all.len() - 1;
+            let button = |(i, (action, words)): (usize, (Action, &str))| Button {
+                at: Vec2::new(left + i as f32 * apart, size.y * 0.5 - 88.0 * u),
                 size: one,
-                action: Action::Again,
-                words: "Play again".into(),
-                lit: true,
-            }]
+                action,
+                words: words.into(),
+                lit: i == last,
+            };
+            all.into_iter().enumerate().map(button).collect()
         }
     }
 }
@@ -109,9 +119,8 @@ pub fn draw(ctx: &mut dyn DrawCtx, session: &Session, size: Vec2, room: Room) {
     let u = unit(size);
     let (rules, mode) = (session.sim.rules(), session.mode);
     let cx = size.x / 2.0;
-    let left = rules.left.div_ceil(HZ);
-    let hurry = rules.running && left <= 10;
-    let clock = format!("{}:{:02}", left / 60, left % 60);
+    let hurry = rules.running && rules.left <= 10 * HZ;
+    let clock = brief::clock(rules.left);
     let red = Color::rgba(1.0, 0.42, 0.32, 1.0);
     let top = size.y - 40.0 * u;
     if session.stage() == Stage::Play {
@@ -123,10 +132,19 @@ pub fn draw(ctx: &mut dyn DrawCtx, session: &Session, size: Vec2, room: Room) {
             size.x,
             if hurry { red } else { PAPER },
         );
-        scores(ctx, session, size, u);
+        match mode.mission() {
+            Some(mission) => brief::tally(ctx, session, mission, size, u),
+            None => scores(ctx, session, size, u),
+        }
         pointers(ctx, session, size, u);
     }
-    if rules.is_over() {
+    if let (true, Some(mission)) = (rules.is_over(), mode.mission()) {
+        let (words, under, color) = brief::ending(session, mission);
+        let wide = size.x * 0.9;
+        text(ctx, &words, (cx, size.y * 0.5), 58.0 * u, wide, color);
+        let at = (cx, size.y * 0.5 - 28.0 * u);
+        text(ctx, &under, at, 18.0 * u, wide, PAPER);
+    } else if rules.is_over() {
         let who = rules.leader();
         let words = who.map_or("A draw".to_string(), |w| match mode.is_teams() {
             true => format!("{} team wins", mode.name(w)),
@@ -240,7 +258,20 @@ fn scores(ctx: &mut dyn DrawCtx, session: &Session, size: Vec2, u: f32) {
     }
 }
 
-/// At the picture's edge, which way a core that is out of it lies.
+/// What matters wherever it is: the cores, or what a mission wants next.
+fn marks(session: &Session) -> Vec<(Vec2, Color)> {
+    if let Some(mission) = session.mode.mission() {
+        return brief::goals(session, mission);
+    }
+    let lots = session.sim.rules().lots.iter().enumerate();
+    let side = |(i, lot): (usize, &crate::rules::Lot)| {
+        let side = lot.side()?;
+        Some((session.thing_at(i), ink(session.mode, side)))
+    };
+    lots.filter_map(side).collect()
+}
+
+/// At the picture's edge, which way one of those that is out of it lies.
 fn pointers(ctx: &mut dyn DrawCtx, session: &Session, size: Vec2, u: f32) {
     let seen = session.camera().view_proj(size.x / size.y.max(1.0));
     // Clear of the scores along the top.
@@ -248,18 +279,14 @@ fn pointers(ctx: &mut dyn DrawCtx, session: &Session, size: Vec2, u: f32) {
         Vec2::splat(26.0 * u),
         size - Vec2::new(26.0, if size.x > size.y { 78.0 } else { 124.0 }) * u,
     );
-    for (i, lot) in session.sim.rules().lots.iter().enumerate() {
-        let Some(side) = lot.side() else {
-            continue;
-        };
-        let at = seen.project_point3(session.thing_at(i).extend(0.0));
+    for (at, color) in marks(session) {
+        let at = seen.project_point3(at.extend(0.0));
         let at = (at.truncate() + 1.0) / 2.0 * size;
         if at.cmpge(Vec2::ZERO).all() && at.cmple(size).all() {
             continue;
         }
         let edge = at.clamp(low, high);
         let way = (at - edge).normalize_or(Vec2::X) * 15.0 * u;
-        let color = ink(session.mode, side);
         ctx.begin_path();
         ctx.circle(edge.x.into(), edge.y.into(), (20.0 * u).into());
         ctx.set_fill_color(SHADE);

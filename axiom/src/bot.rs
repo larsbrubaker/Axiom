@@ -12,6 +12,7 @@ use glam::Vec2;
 use crate::arena::{inside, Arena};
 use crate::flight::HZ;
 use crate::grapple::REACH;
+use crate::mission::Job;
 use crate::mode::Mode;
 use crate::nav::{Nav, Way};
 use crate::rules::{blast, ring};
@@ -58,6 +59,9 @@ pub struct Bots {
     ring: Option<Vec2>,
     zone: Vec<Vec2>,
     via: Option<Vec2>,
+    drop: Option<Vec2>,
+    /// The middles of the gates.
+    gates: Vec<Vec2>,
     /// The middle of the zone.
     home: Vec2,
     minds: Vec<Option<Mind>>,
@@ -86,6 +90,8 @@ impl Bots {
             hoop: arena.hoop,
             ring: arena.circle,
             via: arena.via,
+            drop: arena.drop,
+            gates: arena.gates.iter().map(|g| g.at).collect(),
             home: arena.zone.iter().sum::<Vec2>() / arena.zone.len().max(1) as f32,
             minds: Vec::new(),
         }
@@ -101,6 +107,7 @@ impl Bots {
             Mode::Hoops => Goal::Fetch(0),
             Mode::Sumo => self.wrestle(sim, who, held),
             Mode::Bombs => self.fight(sim, who, held),
+            Mode::Mine(_) => self.work(sim, who, held),
         }
     }
 
@@ -114,6 +121,36 @@ impl Bots {
         }
         let over = (me.x - hoop.x).abs() < 0.5 && me.y > hoop.y - 1.0;
         Goal::Go(hoop + Vec2::Y * if over { -2.5 } else { 3.3 })
+    }
+
+    /// A mission: gates are for the ram; anything else is taken where it is wanted.
+    fn work(&self, sim: &Sim, who: usize, held: Option<usize>) -> Goal {
+        /// How far off a gate it winds up, and how near that is near enough.
+        const BACK: f32 = 4.6;
+        const NEAR: f32 = 1.3;
+        let (me, rules) = (sim.ship(who).at, sim.rules());
+        let job = rules.mode.mission().map(|m| m.job);
+        let there = |i: &usize| rules.lots[*i].gone == 0 && sim.holder(*i).is_none();
+        if held.is_none() {
+            // What is falling before what hangs, and then the nearest.
+            let order = |i: &usize| (rules.lots[*i].hung, sim.thing(*i).at.distance(me));
+            let next = (0..sim.things()).filter(there);
+            let next = next.min_by(|a, b| order(a).partial_cmp(&order(b)).expect("a distance"));
+            return next.map_or(Goal::Go(me), Goal::Fetch);
+        }
+        if job != Some(Job::Gates) {
+            return Goal::Go(self.drop.unwrap_or_default() + Vec2::Y * OVER);
+        }
+        let gate = rules.gates.iter().position(|left| *left > 0);
+        let Some(gate) = gate.map(|i| self.gates[i]) else {
+            return Goal::Go(me);
+        };
+        let side = if me.x < gate.x { -1.0 } else { 1.0 };
+        let from = gate + Vec2::X * side * BACK;
+        match me.distance(from) < NEAR {
+            true => Goal::Hurl((gate - me + Vec2::Y * 0.3).normalize_or(Vec2::X)),
+            false => Goal::Go(from),
+        }
     }
 
     fn wrestle(&self, sim: &Sim, who: usize, held: Option<usize>) -> Goal {
@@ -201,6 +238,8 @@ impl Bots {
             // The first press took hold: it is up again before this one.
             mind.wound += 1;
             mind.button = mind.wound > 6 && mind.wound < WIND;
+            // What it has just thrown it lets fly.
+            mind.ready = mind.ready.max(tick + HZ * 3 / 4);
             return Command::new(way, mind.button);
         }
         mind.wound = 0;
@@ -378,6 +417,35 @@ mod tests {
         }
         println!("{mode:?}: {:?} at {}", sim.rules().scores, sim.tick() / HZ);
         (sim, events)
+    }
+
+    /// One bot by itself does every mission, in time.
+    #[test]
+    fn a_bot_can_do_every_mission() {
+        for mode in Mode::all().filter(|m| m.mission().is_some()) {
+            let arena = Arena::of(mode);
+            let (mut sim, mut bots) = (Sim::new(&arena, mode, 1), Bots::new(&arena));
+            while !sim.rules().is_over() {
+                assert!(sim.tick() < 300 * HZ, "a mission ends");
+                let hand = bots.fly(&sim, 0);
+                sim.step(&[hand]);
+            }
+            let r = sim.rules();
+            println!(
+                "{}: {:?} lost {} in {}",
+                mode.title(),
+                r.scores,
+                r.lost,
+                r.took / HZ
+            );
+            assert!(
+                r.won,
+                "{}: {:?}, gates {:?}",
+                mode.title(),
+                r.scores,
+                r.gates
+            );
+        }
     }
 
     #[test]

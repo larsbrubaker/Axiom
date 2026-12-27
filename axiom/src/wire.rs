@@ -9,7 +9,7 @@ use crate::mode::Mode;
 use crate::sim::Command;
 
 /// Goes up whenever a message changes its meaning.
-pub const VERSION: u8 = 3;
+pub const VERSION: u8 = 4;
 
 /// A phone to the game.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -66,7 +66,8 @@ pub struct Face {
     /// Counts the games begun, so a phone levels its tilt for each.
     pub round: u8,
     pub bots: u8,
-    /// How many are ahead of it, its side's score, and the best of the others'.
+    /// How many are ahead of it, its side's score, and the best of the others',
+    /// or on a mission how much is enough.
     pub ahead: u8,
     pub score: u32,
     pub best: u32,

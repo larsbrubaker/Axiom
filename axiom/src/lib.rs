@@ -5,16 +5,16 @@
 //! The game, the same on every machine:
 //! - `arena`: a level, read from `levels/`.
 //! - `flight`, `grapple`: what a ship and its beam do in a tick, with the original's numbers.
-//! - `mode`: the games there are; `rules`: how each is scored and won.
+//! - `mode`: the games there are, `mission`: those down the mine; `rules`: how each is scored and won.
 //! - `sim`: all of that and the physics.
 //! - `nav`, `bot`: ships nobody is flying.
 //!
 //! What is seen and touched:
 //! - `hands`: keys, gamepad and thumbs, turned into commands.
-//! - `run`: a sitting: the game, the camera, sparks. `crew`: whose hands fly what.
+//! - `run`: a sitting: the game and its sparks; `frame`: where the camera looks. `crew`: whose hands fly what.
 //! - `heard`: what it sounds like.
-//! - `cavern`, `parts` (`dock`, `base`, `hazards`), `look`: the rock, the machines, and a frame of them for gfg-toy.
-//! - `hud`: the words, `board`: the first screen's. `view`: the widget with all of it.
+//! - `cavern`, `parts` (`dock`, `base`, `hazards`, `works`), `look`: the rock, the machines, and a frame of them for gfg-toy.
+//! - `hud`: the words, `board`: the first screen's, `brief`: a mission's. `view`: the widget with all of it.
 //!
 //! Phones as controllers:
 //! - `party`: the big screen's end of the room. `wire`: what the two ends say.
@@ -24,18 +24,21 @@ pub mod arena;
 mod base;
 pub mod board;
 pub mod bot;
+mod brief;
 pub mod cavern;
 pub mod console;
 pub mod controller;
 pub mod crew;
 mod dock;
 pub mod flight;
+mod frame;
 pub mod grapple;
 pub mod hands;
 mod hazards;
 pub mod heard;
 pub mod hud;
 pub mod look;
+pub mod mission;
 pub mod mode;
 pub mod nav;
 pub mod parts;
@@ -45,3 +48,4 @@ pub mod run;
 pub mod sim;
 pub mod view;
 pub mod wire;
+mod works;

@@ -331,7 +331,7 @@ impl Game {
             "game": s.mode.title(), "tick": s.sim.tick(),
             "seconds_left": f64::from(rules.left) / f64::from(HZ),
             "running": rules.running, "over": rules.is_over(),
-            "scores": rules.scores, "owner": rules.owner, "bonus": rules.bonus,
+            "scores": rules.scores, "gates": rules.gates, "lost": rules.lost, "won": rules.won, "owner": rules.owner, "bonus": rules.bonus,
             "things": things,
             "ships": ships,
             "hash": format!("{:016x}", s.sim.hash()),
@@ -360,8 +360,12 @@ impl Game {
 /// The game asked for, by its short name.
 fn mode(v: &Value) -> Said<Mode> {
     let named = text(v, "game");
-    let mut all = Mode::ALL.into_iter();
-    match all.find(|m| m.short().eq_ignore_ascii_case(&named)) {
+    let mut all = Mode::all();
+    match all.find(|m| {
+        [m.short(), m.title()]
+            .iter()
+            .any(|n| n.eq_ignore_ascii_case(&named))
+    }) {
         Some(mode) => Ok(mode),
         None if named.is_empty() => Ok(Mode::default()),
         None => Err(format!("no game {named:?}")),
@@ -390,6 +394,8 @@ fn told(mode: Mode, event: &Event, tick: u32) -> Option<String> {
             let by = by.map_or(String::new(), |b| format!(", by {}", mode.name(b)));
             format!("{} is out{by}", mode.name(who))
         }
+        Event::Broke { at, what } => format!("a {what:?} broke at {at}"),
+        Event::Burst(gate) => format!("gate {gate} burst"),
         Event::Call(call) => format!("{call:?}"),
     };
     Some(format!("{tick}: {what}"))
