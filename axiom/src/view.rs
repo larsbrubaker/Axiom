@@ -166,9 +166,11 @@ impl Widget for ArenaView {
         let aspect = state.size.x / state.size.y.max(1.0);
         let toy = look::toy(&state.session, &self.set, aspect);
         let place = [0.0, 0.0, 1.0, 1.0];
-        self.renderer
-            .borrow_mut()
-            .set_views(vec![View { toy, place }]);
+        {
+            let mut renderer = self.renderer.borrow_mut();
+            renderer.set_views(vec![View { toy, place }]);
+            renderer.set_lights(vec![look::lights(&state.session)]);
+        }
         if !paint_toys(ctx, &self.renderer, w, h) {
             ctx.set_fill_color(Color::rgba(0.04, 0.06, 0.09, 1.0));
             ctx.begin_path();

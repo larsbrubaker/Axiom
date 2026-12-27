@@ -8,6 +8,8 @@ use glam::Vec2;
 use crate::flight::HZ;
 use crate::run::{ink, Action, Session, NAMES};
 
+/// How far up the picture the first screen's words and buttons are, clear of the docks.
+const NAMED: f32 = 0.56;
 const PAPER: Color = Color::rgba(0.88, 0.95, 1.0, 1.0);
 const SHADE: Color = Color::rgba(0.02, 0.03, 0.06, 0.62);
 const CYAN: Color = Color::rgba(0.42, 0.88, 1.0, 1.0);
@@ -54,7 +56,7 @@ pub fn buttons(session: &Session, size: Vec2) -> Vec<Button> {
     let y = if rules.is_over() {
         size.y * 0.5 - 88.0 * u
     } else {
-        size.y * 0.40 + 34.0 * u
+        size.y * NAMED + 34.0 * u
     };
     words
         .into_iter()
@@ -105,15 +107,17 @@ pub fn draw(ctx: &mut dyn DrawCtx, session: &Session, size: Vec2, touch: bool) {
     let clock = format!("{}:{:02}", left / 60, left % 60);
     let red = Color::rgba(1.0, 0.42, 0.32, 1.0);
     let top = size.y - 40.0 * u;
-    text(
-        ctx,
-        &clock,
-        (cx, top),
-        32.0 * u,
-        size.x,
-        if hurry { red } else { PAPER },
-    );
-    scores(ctx, session, size, u);
+    if rules.running {
+        text(
+            ctx,
+            &clock,
+            (cx, top),
+            32.0 * u,
+            size.x,
+            if hurry { red } else { PAPER },
+        );
+        scores(ctx, session, size, u);
+    }
     if rules.is_over() {
         let who = rules.leader();
         let words = who.map_or("A draw".to_string(), |w| format!("{} wins", NAMES[w]));
@@ -127,7 +131,7 @@ pub fn draw(ctx: &mut dyn DrawCtx, session: &Session, size: Vec2, touch: bool) {
             color,
         );
     } else if !rules.running {
-        let y = size.y * 0.40 + 92.0 * u;
+        let y = size.y * NAMED + 92.0 * u;
         text(
             ctx,
             "Keep Away",
@@ -145,7 +149,7 @@ pub fn draw(ctx: &mut dyn DrawCtx, session: &Session, size: Vec2, touch: bool) {
             (_, 1) => "WASD flies. Space grabs; hold it to wind up, let go to throw.",
             _ => "Blue: WASD and Space.   Red: arrows and Enter.",
         };
-        let y = size.y * 0.40 + 8.0 * u;
+        let y = size.y * NAMED + 8.0 * u;
         text(ctx, keys, (cx, y), 14.0 * u, size.x * 0.92, PAPER);
     } else if rules.bonus {
         let color = rules.owner.map_or(CYAN, ink);

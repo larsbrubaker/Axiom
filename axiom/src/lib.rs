@@ -18,6 +18,7 @@
 pub mod arena;
 pub mod bot;
 pub mod cavern;
+mod dock;
 pub mod flight;
 pub mod grapple;
 pub mod hands;

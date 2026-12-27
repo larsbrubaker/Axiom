@@ -121,7 +121,7 @@ fn color(arena: &Arena, at: Vec3, normal: Vec3, depth: f32) -> Vec3 {
             vein * 1.3 - 0.25,
         );
         let under = 0.25 + 0.75 * (1.0 - (depth * 1.3).exp());
-        stone * grit * crag * (0.40 + lit) * under + teal * 0.7
+        stone * grit * crag * (0.24 + 0.62 * lit) * under + teal * 0.7
     }
 }
 

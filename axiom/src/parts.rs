@@ -1,4 +1,4 @@
-//! The machines, as meshes: ships, pads, the projectors and hoops of the bonus zone, beams,
+//! The machines, as meshes: ships, the projectors and hoops of the bonus zone, beams,
 //! flames and sparks. Drawn after the original's: charcoal and white armour round a dark core,
 //! with strips of light. A piece that shines, or takes a player's colour, is a mesh of its own, for
 //! a `Part`'s tint and glow are for the whole mesh. Everything lies in the ships' plane, x right,
@@ -10,17 +10,20 @@ use gfg_toy::{Material, Mesh, MeshId, ToyRenderer};
 use glam::{Quat, Vec2, Vec3};
 
 use crate::arena::{Arena, Fixture};
-use crate::cavern;
+use crate::{cavern, dock};
 
 /// How far past the arena's edge rock goes on: as far as a wide screen sees.
 const BEYOND: f32 = 14.0;
 
 pub struct Parts {
     pub cavern: MeshId,
-    /// Everything that stands still: pads and projectors.
+    /// The projectors, which stand still.
     pub fixed: MeshId,
     /// The lamps on them.
     pub fixed_lights: MeshId,
+    /// Where a ship starts, and what of it shines in the ship's colour.
+    pub dock: MeshId,
+    pub dock_lights: MeshId,
     /// A ship: its core and white armour, the plates in its player's colour, and its lights.
     pub hull: MeshId,
     pub plates: MeshId,
@@ -237,34 +240,6 @@ fn bar() -> Mesh {
     m
 }
 
-/// A cradle a ship sits in: the middle of the notch is where it stands.
-fn pad(m: &mut Mesh, lights: &mut Mesh, f: &Fixture) {
-    let at = |x: f32, y: f32, z: f32| Vec3::new(f.at.x + x, f.at.y + y, z);
-    let block = |m: &mut Mesh, low: (f32, f32), high: (f32, f32), deep: f32, look: Look| {
-        let size = Vec3::new(high.0 - low.0, high.1 - low.1, deep);
-        let middle = at((low.0 + high.0) / 2.0, (low.1 + high.1) / 2.0, 0.0);
-        m.rounded_box(middle, size, 0.06, look);
-    };
-    block(m, (-1.68, -1.95), (1.69, -0.66), 1.5, dark());
-    block(m, (-1.55, -1.3), (1.56, -0.60), 1.62, steel());
-    block(m, (-0.62, -0.9), (0.62, -0.46), 1.2, dark());
-    for (low, high) in [(-1.22, -0.44), (0.42, 1.02)] {
-        block(m, (low, -0.8), (high, -0.15), 1.0, white());
-        let strip = Vec3::new(high - low - 0.2, 0.05, 0.05);
-        let across = (low + high) / 2.0;
-        lights.rounded_box(at(across, -0.30, 0.51), strip, 0.02, plain(Material::Paper));
-    }
-    for i in 0..5 {
-        let x = -1.2 + i as f32 * 0.6;
-        lights.rounded_box(
-            at(x, -0.95, 0.82),
-            Vec3::new(0.32, 0.07, 0.04),
-            0.02,
-            plain(Material::Paper),
-        );
-    }
-}
-
 /// A projector: a box round its outline with a lens on the side the hoops are.
 fn lamp(m: &mut Mesh, lights: &mut Mesh, f: &Fixture, toward: f32) {
     let (low, high) = (f.outline.iter()).fold((Vec2::INFINITY, Vec2::NEG_INFINITY), |(l, h), p| {
@@ -297,13 +272,11 @@ fn lamp(m: &mut Mesh, lights: &mut Mesh, f: &Fixture, toward: f32) {
 impl Parts {
     pub fn new(arena: &Arena, renderer: &mut ToyRenderer) -> Parts {
         let (mut fixed, mut fixed_lights) = (Mesh::new(), Mesh::new());
-        for f in &arena.pads {
-            pad(&mut fixed, &mut fixed_lights, f);
-        }
         for f in &arena.lamps {
             let toward = arena.ring.map_or(1.0, |r| (r.y - f.at.y).signum());
             lamp(&mut fixed, &mut fixed_lights, f, toward);
         }
+        let (dock, dock_lights) = dock::dock();
         let mut dot = Mesh::new();
         dot.ball(Vec3::ZERO, 1.0, plain(Material::Paper));
         let mut hoop = Mesh::new();
@@ -320,6 +293,8 @@ impl Parts {
             cavern: renderer.add(cavern::mesh(arena, BEYOND)),
             fixed: renderer.add(fixed),
             fixed_lights: renderer.add(fixed_lights),
+            dock: renderer.add(dock),
+            dock_lights: renderer.add(dock_lights),
             hull: renderer.add(hull()),
             plates: renderer.add(plates()),
             lights: renderer.add(lights()),

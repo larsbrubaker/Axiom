@@ -22,6 +22,10 @@ pub const FOV: f32 = 0.5;
 const CLOSE: f32 = 5.6;
 /// Room kept round everyone.
 const MARGIN: f32 = 2.6;
+/// Room beside the outermost docks' middles, and on a picture taller than wide, which has none
+/// to spare: half a dock.
+const DOCK: f32 = 4.7;
+const NARROW: f32 = 2.0;
 /// The most sparks there are at once.
 const MOST_SPARKS: usize = 90;
 
@@ -69,7 +73,7 @@ pub enum Action {
 #[derive(Clone, Copy, Debug)]
 pub struct Spark {
     pub at: Vec3,
-    v: Vec3,
+    pub v: Vec3,
     pub age: f32,
     pub life: f32,
     pub size: f32,
@@ -330,9 +334,23 @@ impl Session {
         });
     }
 
+    /// Before anyone flies: the docks, low in the picture, the game's name over them.
+    fn docked(&self, aspect: f32) -> (Vec2, f32) {
+        let starts = self.arena.starts.iter();
+        let (low, high) = starts.fold((Vec2::INFINITY, Vec2::NEG_INFINITY), |(l, h), p| {
+            (l.min(*p), h.max(*p))
+        });
+        let half = ((high.x - low.x) / 2.0 + if aspect < 1.0 { NARROW } else { DOCK }) / aspect;
+        let half = half.max(CLOSE * 0.95);
+        ((low + high) / 2.0 + Vec2::Y * half * 0.37, half)
+    }
+
     /// The middle and half height of the picture that has everyone in it: the ball, and whoever a
     /// person flies, and a little of where each is going.
     fn frame(&self, aspect: f32) -> (Vec2, f32) {
+        if !self.sim.rules().running {
+            return self.docked(aspect);
+        }
         let ships = self.sim.ships().len();
         let people = (0..ships).filter(|i| !self.is_bot(*i) || self.setup.people == 0);
         let all = people.map(|i| self.sim.ship(i)).chain([self.sim.thing(0)]);
@@ -437,6 +455,18 @@ mod tests {
         for aspect in [0.46, 1.0, 1.78] {
             let mut s = Session::default();
             s.look(1.0 / 60.0, aspect);
+            // First the docks, every one of them.
+            let m = s.camera().view_proj(aspect);
+            for at in &s.arena.starts {
+                let p = m.project_point3(at.extend(0.0));
+                assert!(p.x.abs() < 0.9 && p.y.abs() < 0.9, "{aspect}: {p}");
+            }
+            // Then, once somebody flies, them and the ball.
+            s.given = Some(vec![Command::new(Vec2::Y, false)]);
+            for _ in 0..90 {
+                s.step();
+                s.look(1.0 / 60.0, aspect);
+            }
             let m = s.camera().view_proj(aspect);
             for at in [s.ship_at(0), s.ball_at()] {
                 let p = m.project_point3(at.extend(0.0));

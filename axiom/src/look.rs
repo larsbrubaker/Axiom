@@ -2,10 +2,11 @@
 //! moves, lit by a cold, low sun, with beams, flames and the ball bright in it.
 
 use gfg_scene::srgb;
-use gfg_toy::{Ball, Part, Toy};
+use gfg_toy::{Ball, Glow, Lamp, Lights, Part, Toy};
 use glam::{Mat4, Quat, Vec2, Vec3};
 
 use crate::cavern::BACK;
+use crate::dock::SEAT;
 use crate::grapple::REACH;
 use crate::parts::Parts;
 use crate::run::{Session, COLORS};
@@ -37,6 +38,16 @@ pub fn toy(session: &Session, set: &Parts, aspect: f32) -> Toy {
         Part::new(set.fixed, Mat4::IDENTITY),
         shining(Part::new(set.fixed_lights, Mat4::IDENTITY), srgb(CYAN), 1.2),
     ];
+    for (i, dock) in session.arena.pads.iter().enumerate() {
+        let place = Mat4::from_translation(dock.at.extend(0.0));
+        parts.push(Part::new(set.dock, place));
+        let (tint, bright) = seat(session, i);
+        parts.push(shining(
+            Part::new(set.dock_lights, place),
+            tint,
+            0.35 + 0.65 * bright,
+        ));
+    }
     for who in 0..session.sim.ships().len() {
         ship(session, set, who, &mut parts);
     }
@@ -78,6 +89,80 @@ pub fn toy(session: &Session, set: &Parts, aspect: f32) -> Toy {
         balls: vec![ball],
         overlay: None,
     }
+}
+
+/// A dock's colour and how bright it is, 0 to 1: its ship's while that sits there, dim when away,
+/// and dimmer with none.
+fn seat(session: &Session, dock: usize) -> (Vec3, f32) {
+    let seat = session.arena.pads[dock].at + Vec2::Y * SEAT;
+    let starts = &session.arena.starts[..session.sim.ships().len()];
+    match starts.iter().position(|at| at.distance(seat) < 1.0) {
+        Some(who) if session.ship_at(who).distance(seat) < 1.2 => (color(who), 1.0),
+        Some(who) => (color(who), 0.35),
+        None => (srgb(CYAN), 0.15),
+    }
+}
+
+/// The light everything casts on what is round it, and the glare of what is brightest.
+pub fn lights(session: &Session) -> Lights {
+    let mut l = Lights::default();
+    let mut lamp = |at: Vec3, reach: f32, color: Vec3| l.lamps.push(Lamp { at, reach, color });
+    let mut glows = Vec::new();
+    let mut glow = |from: Vec3, to: Vec3, size: f32, color: Vec3| {
+        glows.push(Glow {
+            from,
+            to,
+            size,
+            color,
+        })
+    };
+    let rules = session.sim.rules();
+    let ball = session.ball_at().extend(0.3);
+    let tint = rules.owner.map_or(srgb(0xBFE6FF), color);
+    let strong = if rules.bonus { 1.6 } else { 1.0 };
+    lamp(ball - Vec3::Z * 0.6, 7.0, tint * 7.0 * strong);
+    glow(ball, ball, 1.5, tint * 0.42 * strong);
+    for who in 0..session.sim.ships().len() {
+        let (at, looks, tint) = (session.ship_at(who), &session.looks[who], color(who));
+        // Behind it, so that it lights the rock and not its own face.
+        lamp(at.extend(-0.9), 4.6, tint * 3.6);
+
+        if looks.burn > 0.04 {
+            let back = -looks.engine;
+            let from = (at + back * 0.66).extend(0.2);
+            let to = (at + back * (0.8 + 0.8 * looks.burn)).extend(0.2);
+            glow(from, to, 0.40, Vec3::new(0.10, 0.30, 0.95) * looks.burn);
+            glow(from, from, 0.26, Vec3::new(1.0, 0.45, 0.12) * looks.burn);
+        }
+        if let Some(hold) = session.sim.ships()[who].hold {
+            let hot = if hold.winding != 0.0 { 1.7 } else { 1.0 };
+            let from = session.beam_from(who).extend(0.3);
+            glow(from, ball, 0.32, tint * 0.6 * hot);
+            glow(from, from, 0.32, tint * 0.35 * hot);
+        }
+    }
+    for (i, dock) in session.arena.pads.iter().enumerate() {
+        let (tint, bright) = seat(session, i);
+        let at = (dock.at + Vec2::Y * SEAT).extend(-0.4);
+        lamp(at - Vec3::Z * 0.2, 3.6, tint * 1.3 * bright);
+        glow(at, at, 2.0, tint * 0.10 * bright);
+        let badge = (dock.at - Vec2::Y * 1.1).extend(0.9);
+        glow(badge, badge, 0.6, tint * 0.28 * bright);
+    }
+    if let Some(ring) = session.arena.ring {
+        let tint = rules
+            .owner
+            .filter(|_| rules.bonus)
+            .map_or(srgb(CYAN), color);
+        lamp(ring.extend(-0.5), 6.0, tint * 3.5 * strong);
+    }
+    for s in session.sparks.iter() {
+        let left = 1.0 - s.age / s.life;
+        let tint = s.who.map_or(srgb(HOT), color);
+        glow(s.at, s.at - s.v * 0.03, 0.16, tint * left);
+    }
+    l.glows = glows;
+    l
 }
 
 fn ship(session: &Session, set: &Parts, who: usize, parts: &mut Vec<Part>) {
