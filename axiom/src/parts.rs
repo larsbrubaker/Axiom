@@ -10,7 +10,7 @@ use gfg_toy::{Material, Mesh, MeshId, ToyRenderer};
 use glam::{Quat, Vec2, Vec3};
 
 use crate::arena::{Arena, Fixture};
-use crate::{base, cavern, dock};
+use crate::{base, cavern, dock, hazards};
 
 /// How far past the arena's edge rock goes on: as far as a wide screen sees.
 const BEYOND: f32 = 14.0;
@@ -30,6 +30,13 @@ pub struct Parts {
     pub base: MeshId,
     pub base_lights: MeshId,
     pub cage: MeshId,
+    /// The hoop to throw a ball through, and what of it shines.
+    pub net: MeshId,
+    pub net_lights: MeshId,
+    /// A bomb of radius 1, what of it shines, and what one hangs from.
+    pub bomb: MeshId,
+    pub bomb_lights: MeshId,
+    pub clamp: MeshId,
     pub ship: ShipParts,
     /// A bar along x, a unit long and a unit in radius.
     pub bar: MeshId,
@@ -319,6 +326,8 @@ impl Parts {
     pub fn new(arena: &Arena, renderer: &mut ToyRenderer) -> Parts {
         let (fixed, fixed_lights) = fixtures(arena);
         let (base, base_lights) = base::base();
+        let (net, net_lights) = hazards::hoop();
+        let (bomb, bomb_lights) = hazards::bomb();
         let (dock, dock_lights) = dock::dock();
         let mut dot = Mesh::new();
         dot.ball(Vec3::ZERO, 1.0, plain(Material::Paper));
@@ -342,6 +351,11 @@ impl Parts {
             base: renderer.add(base),
             base_lights: renderer.add(base_lights),
             cage: renderer.add(base::cage()),
+            net: renderer.add(net),
+            net_lights: renderer.add(net_lights),
+            bomb: renderer.add(bomb),
+            bomb_lights: renderer.add(bomb_lights),
+            clamp: renderer.add(hazards::clamp()),
             ship: ShipParts::new(renderer),
             bar: renderer.add(bar()),
             dot: renderer.add(dot),

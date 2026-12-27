@@ -251,6 +251,8 @@ impl Game {
             mode: mode(v)?,
             best: whole(v, "best").unwrap_or(0) as u32,
             alarm: is("alarm"),
+            out: is("out"),
+            dead: is("dead"),
             stage,
             ship: whole(v, "ship").filter(|s| *s < SHIPS),
             holds: is("holds"),
@@ -311,7 +313,7 @@ impl Game {
                 json!({
                     "ship": i, "name": s.mode.name(i), "bot": s.is_bot(i),
                     "at": round(m.at), "velocity": round(m.v),
-                    "holds": hold.is_some(),
+                    "holds": hold.is_some(), "out": rules.out[i], "dead": rules.dead[i],
                     "winding": hold.map_or(0.0, |h| h.winding),
                 })
             })
@@ -321,7 +323,7 @@ impl Game {
                 let (m, lot) = (s.sim.thing(i), rules.lots[i]);
                 json!({
                     "thing": i, "at": round(m.at), "velocity": round(m.v),
-                    "side": lot.side, "hung": lot.hung, "holder": s.sim.holder(i),
+                    "what": format!("{:?}", lot.what), "side": lot.side(), "hung": lot.hung, "gone": lot.gone, "holder": s.sim.holder(i),
                 })
             })
             .collect();
@@ -382,6 +384,11 @@ fn told(mode: Mode, event: &Event, tick: u32) -> Option<String> {
         Event::Home(side) => format!("{}'s core is home", mode.name(side)),
         Event::Point { side, by, points } => {
             format!("{points} to {}, by {}", mode.name(side), mode.name(by))
+        }
+        Event::Blast { at, what, by } => format!("{}'s {what:?} went off at {at}", mode.name(by)),
+        Event::Out { who, by } => {
+            let by = by.map_or(String::new(), |b| format!(", by {}", mode.name(b)));
+            format!("{} is out{by}", mode.name(who))
         }
         Event::Call(call) => format!("{call:?}"),
     };

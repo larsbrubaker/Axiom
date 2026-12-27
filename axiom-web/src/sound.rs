@@ -88,6 +88,25 @@ impl Voice {
             Tone::Home => chime(&[523.0, 784.0], 0.1, 0.5, 0.15),
             Tone::Point => chime(&[523.0, 659.0, 784.0, 1047.0], 0.09, 0.8, 0.22),
             Tone::Lost => chime(&[523.0, 440.0, 349.0], 0.13, 0.5, 0.15),
+            Tone::Blast(big) => {
+                s.note(
+                    Wave::Sine,
+                    0.0,
+                    (120.0, 28.0),
+                    0.5 + 0.5 * f64::from(big),
+                    0.7,
+                );
+                s.puff(
+                    0.0,
+                    (2400.0, 90.0),
+                    0.45 + 0.6 * f64::from(big),
+                    0.6 + 0.3 * big,
+                );
+            }
+            Tone::Out => {
+                s.note(Wave::Saw, 0.0, (520.0, 60.0), 0.5, 0.16);
+                s.puff(0.05, (1800.0, 200.0), 0.4, 0.3);
+            }
             Tone::Bell => chime(&[988.0, 988.0], 0.22, 0.9, 0.2),
             Tone::Beep => s.note(Wave::Triangle, 0.0, (880.0, 880.0), 0.1, 0.22),
             Tone::Over => chime(&[784.0, 659.0, 523.0, 1047.0], 0.15, 0.7, 0.2),
@@ -105,6 +124,8 @@ pub fn felt(tones: &[Tone]) {
         Tone::Bonus | Tone::Go | Tone::Bell | Tone::Home | Tone::Lost => 60.0,
         Tone::Miss | Tone::Beep => 0.0,
         Tone::Over => 250.0,
+        Tone::Blast(big) => 60.0 + 120.0 * big,
+        Tone::Out => 200.0,
     };
     buzz(tones.iter().map(long).fold(0.0, f32::max) as u32);
 }

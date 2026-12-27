@@ -176,6 +176,7 @@ impl Controller {
             Tone::Home => Some("Core's home"),
             Tone::Point => Some("Point!"),
             Tone::Lost => Some("They score"),
+            Tone::Out => Some("You're out!"),
             _ => None,
         }
     }
@@ -364,10 +365,12 @@ impl Controller {
             (.., Stage::Play, _) => {
                 let left = u32::from(self.face.left);
                 let clock = format!("{}:{:02}", left / 60, left % 60);
-                let how = match self.face.alarm {
-                    true => "Core taken",
-                    false if mode.is_teams() => "",
-                    false => self.place(),
+                let how = match self.face {
+                    f if f.alarm => "Core taken",
+                    f if f.out => "Out",
+                    f if f.dead => "Stopped",
+                    _ if mode.is_teams() => "",
+                    _ => self.place(),
                 };
                 (score.as_str(), format!("{how}   {clock}"))
             }

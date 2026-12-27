@@ -136,8 +136,14 @@ pub fn buttons(session: &Session, size: Vec2, room: Room) -> Vec<Button<Action>>
         true => vec![first, change.into_iter().collect()],
         false => vec![first.into_iter().chain(change).collect::<Vec<_>>()],
     };
-    rows.push(modes);
     let p = places(size, room);
+    // On one row if they can be read on it.
+    let across = if p.wide > modes.len() as f32 * 92.0 * u {
+        modes.len()
+    } else {
+        3
+    };
+    rows.extend(modes.chunks(across).rev().map(<[_]>::to_vec));
     let gap = 12.0 * u;
     let mut out = Vec::new();
     for (row, all) in rows.into_iter().enumerate() {

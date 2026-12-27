@@ -4,7 +4,7 @@ Round ships in asteroid caverns, stealing heavy things from each other on grappl
 Hailey (2006 to 2007) brought back on Great Friends Games' engine.
 
 **Status: growing.** It is played at https://greatfriendsgames.com/axiom, by up to four: people at one
-keyboard, up to four phones as controllers, bots for the rest. No single player yet. The plan is `Docs/axiom` in the
+keyboard, up to four phones as controllers, bots for the rest. Five games, all on their own ground. No single player yet. The plan is `Docs/axiom` in the
 GreatFriendsGames repo.
 
 ## Playing
@@ -26,6 +26,9 @@ again, G changes the game, B the bots, P the people.
 |---|---|
 | **Keep Away** | Holding the ball scores 60 a second, and 660 while it is in the hoops. Ninety seconds |
 | **Capture the Flag** | Two sides, a glowing core each. Haul theirs into your base while yours is at home. Your own comes home if you bring it, or if nobody touches it for ten seconds. First to three, or the most after three minutes |
+| **Basketball** | One hoop for everybody. The ball is yours until it bounces or somebody takes it; down through the hoop it scores one from close by, two or three from further out. First to ten |
+| **Sumo** | Touch the ring of light and you are out. Beams take hold of ships here: wind somebody up and throw them at it. The ring closes in. The last one in has the round; first to three |
+| **Death Match** | Taking a bomb primes it. Thrown, it goes off on the first ship or hard knock, or in three seconds. A point for each ship it catches, one off for your own. The big one reaches much further, and the EMP stops everybody else's engine. First to ten |
 
 ## Running it
 

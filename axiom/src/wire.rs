@@ -9,7 +9,7 @@ use crate::mode::Mode;
 use crate::sim::Command;
 
 /// Goes up whenever a message changes its meaning.
-pub const VERSION: u8 = 2;
+pub const VERSION: u8 = 3;
 
 /// A phone to the game.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -60,6 +60,9 @@ pub struct Face {
     pub bonus: bool,
     /// Its side's core is not at home.
     pub alarm: bool,
+    /// Its ship is out, or its engine is dead.
+    pub out: bool,
+    pub dead: bool,
     /// Counts the games begun, so a phone levels its tilt for each.
     pub round: u8,
     pub bots: u8,
@@ -105,7 +108,7 @@ impl ToPad {
     pub fn bytes(self) -> Vec<u8> {
         match self {
             ToPad::Face(f) => {
-                let flags = [f.free, f.holds, f.winds, f.bonus, f.alarm];
+                let flags = [f.free, f.holds, f.winds, f.bonus, f.alarm, f.out, f.dead];
                 let flags = (0..).zip(flags).map(|(i, on)| u8::from(on) << i).sum();
                 let ship = f.ship.map_or(255, |s| s as u8);
                 let mut out = vec![0, VERSION, f.mode.number(), f.stage as u8, ship, flags];
@@ -130,6 +133,8 @@ impl ToPad {
                     Tone::Home => (11, 0.0),
                     Tone::Point => (12, 0.0),
                     Tone::Lost => (13, 0.0),
+                    Tone::Blast(big) => (14, big),
+                    Tone::Out => (15, 0.0),
                 };
                 vec![1, kind, (how.clamp(0.0, 1.0) * 255.0) as u8]
             }
@@ -154,6 +159,8 @@ impl ToPad {
                     winds: flags & 4 != 0,
                     bonus: flags & 8 != 0,
                     alarm: flags & 16 != 0,
+                    out: flags & 32 != 0,
+                    dead: flags & 64 != 0,
                     round,
                     bots,
                     ahead,
@@ -179,6 +186,8 @@ impl ToPad {
                     11 => Tone::Home,
                     12 => Tone::Point,
                     13 => Tone::Lost,
+                    14 => Tone::Blast(how),
+                    15 => Tone::Out,
                     _ => return None,
                 }))
             }
@@ -235,6 +244,8 @@ mod tests {
             winds: false,
             bonus: true,
             alarm: true,
+            out: true,
+            dead: true,
             round: 9,
             bots: 2,
             ahead: 1,
@@ -249,7 +260,7 @@ mod tests {
         assert!(!ToPad::is_foreign(&bytes) && bytes.len() <= gfg_pad::frame::MOST_TO_PAD);
         bytes[1] = VERSION + 1;
         assert!(ToPad::read(&bytes).is_none() && ToPad::is_foreign(&bytes));
-        for tone in [Tone::Knock(1.0), Tone::Throw(0.0), Tone::Steal, Tone::Lost] {
+        for tone in [Tone::Knock(1.0), Tone::Throw(0.0), Tone::Steal, Tone::Out] {
             let felt = ToPad::Felt(tone);
             assert_eq!(ToPad::read(&felt.bytes()), Some(felt));
         }

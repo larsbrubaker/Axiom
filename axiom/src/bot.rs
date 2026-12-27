@@ -2,7 +2,9 @@
 //! what it has. In Keep Away it goes for the ball, or for whoever has it, and carries it to the
 //! bonus zone, where it stays, winding up when someone comes near so the ball is hard to catch.
 //! Capturing the flag it raids, brings its own core back when that is gone, and flies beside a
-//! mate who has the other side's. It flies with the same `Command` a player's hands make, and
+//! mate who has the other side's. At basketball it takes the ball over the hoop and down through
+//! it; in sumo it takes hold of whoever is nearest and winds them up toward the ring; in death match
+//! it throws bombs at whoever it can see. It flies with the same `Command` a player's hands make, and
 //! always does the same in the same game.
 
 use glam::Vec2;
@@ -12,6 +14,7 @@ use crate::flight::HZ;
 use crate::grapple::REACH;
 use crate::mode::Mode;
 use crate::nav::{Nav, Way};
+use crate::rules::{blast, ring};
 use crate::sim::{Command, Sim};
 
 /// The most it leans on the stick, so a person can beat it.
@@ -35,10 +38,24 @@ enum Goal {
     Fetch(usize),
     /// Go here: with what it has, or to keep somebody company.
     Go(Vec2),
+    /// Wind up what it has, and throw it this way.
+    Hurl(Vec2),
 }
+
+/// Ticks it winds before it throws.
+const WIND: u32 = 75;
+/// As far as it throws at anyone, and the least past a blast's reach.
+const RANGE: f32 = 9.5;
+const CLEAR: f32 = 1.4;
+/// A throw falls short by this much of how far it goes.
+const DROP: f32 = 0.06;
+/// How far inside the ring it stays.
+const INSIDE: f32 = 2.6;
 
 pub struct Bots {
     nav: Nav,
+    hoop: Option<Vec2>,
+    ring: Option<Vec2>,
     zone: Vec<Vec2>,
     via: Option<Vec2>,
     /// The middle of the zone.
@@ -52,6 +69,10 @@ struct Mind {
     button: bool,
     /// The tick it may next press the button.
     ready: u32,
+    /// Ticks it has wound what it has.
+    wound: u32,
+    /// Which way it means to throw it.
+    hurl: Option<Vec2>,
     /// What it was after when it last looked, and whose beam that was on.
     after: Option<usize>,
     whose: Option<usize>,
@@ -62,6 +83,8 @@ impl Bots {
         Bots {
             nav: Nav::new(arena),
             zone: arena.zone.clone(),
+            hoop: arena.hoop,
+            ring: arena.circle,
             via: arena.via,
             home: arena.zone.iter().sum::<Vec2>() / arena.zone.len().max(1) as f32,
             minds: Vec::new(),
@@ -74,16 +97,74 @@ impl Bots {
             Mode::KeepAway if held.is_some() => Goal::Go(self.home),
             Mode::KeepAway => Goal::Fetch(0),
             Mode::Flag => raid(sim, who, held.is_some()),
+            Mode::Hoops if held.is_some() => self.dunk(sim.ship(who).at),
+            Mode::Hoops => Goal::Fetch(0),
+            Mode::Sumo => self.wrestle(sim, who, held),
+            Mode::Bombs => self.fight(sim, who, held),
+        }
+    }
+
+    /// Up beside the hoop, over it, and then down through it, the ball hanging below.
+    fn dunk(&self, me: Vec2) -> Goal {
+        let hoop = self.hoop.unwrap_or_default();
+        if me.y < hoop.y + 1.2 && (me.x - hoop.x).abs() > 0.5 || me.y < hoop.y - 1.0 {
+            // Not up through the net.
+            let side = if me.x < hoop.x { -3.4 } else { 3.4 };
+            return Goal::Go(hoop + Vec2::new(side, 2.4));
+        }
+        let over = (me.x - hoop.x).abs() < 0.5 && me.y > hoop.y - 1.0;
+        Goal::Go(hoop + Vec2::Y * if over { -2.5 } else { 3.3 })
+    }
+
+    fn wrestle(&self, sim: &Sim, who: usize, held: Option<usize>) -> Goal {
+        let middle = self.ring.unwrap_or_default();
+        if let Some(thing) = held {
+            let out = sim.thing(thing).at - middle;
+            return Goal::Hurl(out.normalize_or(Vec2::X));
+        }
+        match nearest_foe(sim, who) {
+            Some(foe) => Goal::Fetch(sim.things() + foe),
+            None => Goal::Go(middle),
+        }
+    }
+
+    fn fight(&self, sim: &Sim, who: usize, held: Option<usize>) -> Goal {
+        let (me, rules) = (sim.ship(who).at, sim.rules());
+        let foe = nearest_foe(sim, who).map(|f| sim.ship(f).at);
+        let Some(thing) = held else {
+            let lots = rules.lots.iter().enumerate();
+            // Only ones still hanging: one that is loose is about to go off.
+            let there = lots.filter(|(i, l)| l.hung && l.gone == 0 && sim.holder(*i).is_none());
+            let near = |at: Vec2| at.distance(me);
+            let next = there.min_by(|a, b| near(a.1.home).total_cmp(&near(b.1.home)));
+            return next.map_or(Goal::Go(self.home), |(i, _)| Goal::Fetch(i));
+        };
+        let Some(foe) = foe else {
+            return Goal::Go(me);
+        };
+        let (off, reach) = (foe - me, blast(rules.lots[thing].what).reach);
+        let far = off.length();
+        if far < reach + CLEAR {
+            // Not in its own blast.
+            return Goal::Go(me - off.normalize_or(Vec2::X) * 3.0);
+        }
+        match far < RANGE && self.nav.sees(me, foe) {
+            true => Goal::Hurl((off + Vec2::Y * far * DROP).normalize_or(Vec2::X)),
+            false => Goal::Go(foe),
         }
     }
 
     /// What ship `who` does this tick.
     pub fn fly(&mut self, sim: &Sim, who: usize) -> Command {
+        if !sim.rules().is_in(who) {
+            return Command::default();
+        }
         let me = sim.ship(who);
         let goal = self.goal(sim, who);
         let (after, to) = match goal {
             Goal::Fetch(thing) => (Some(thing), sim.thing(thing).at),
             Goal::Go(to) => (None, to),
+            Goal::Hurl(_) => (None, me.at),
         };
         // A side's second ship goes the other way round, while that is between it and the target.
         let second = sim.rules().mode.is_teams() && who > 1;
@@ -102,14 +183,34 @@ impl Bots {
                 way: self.nav.way(to),
                 button: old.as_ref().is_some_and(|m| m.button),
                 after,
+                wound: old.as_ref().map_or(0, |m| m.wound),
+                hurl: old.as_ref().and_then(|m| m.hurl),
                 whose: old.as_ref().and_then(|m| m.whose),
                 ready: old.map_or(tick + HZ / 2, |m| m.ready),
             },
         };
         let mind = self.minds[who].insert(mind);
+        // Letting up in the middle would throw it anywhere: what it began it goes on with.
+        let holds = sim.ships()[who].hold.is_some();
+        let goal = match mind.hurl.filter(|_| holds && mind.wound > 6) {
+            Some(way) if !matches!(goal, Goal::Hurl(_)) => Goal::Hurl(way),
+            _ => goal,
+        };
+        if let Goal::Hurl(way) = goal {
+            mind.hurl = Some(way);
+            // The first press took hold: it is up again before this one.
+            mind.wound += 1;
+            mind.button = mind.wound > 6 && mind.wound < WIND;
+            return Command::new(way, mind.button);
+        }
+        mind.wound = 0;
         let whose = after.and_then(|thing| sim.holder(thing));
         if std::mem::replace(&mut mind.whose, whose) != whose && whose.is_some() {
             mind.ready = tick + MANNERS + who as u32 * 9;
+        }
+        if sim.holder(sim.things() + who).is_some() {
+            // On somebody's beam it is dazed, or two would pass each other back and forth for ever.
+            mind.ready = mind.ready.max(tick + HZ / 3);
         }
         let mut next = self.nav.next(&mind.way, me.at, mind.to);
         let near = after.filter(|_| round.is_none()).map(|_| me.at - to);
@@ -122,7 +223,12 @@ impl Bots {
         let left = next - me.at;
         // A thing on the beam swings; it is easier to be slow with it.
         let want = left.normalize_or_zero() * CRUISE.min(left.length() * 2.5);
-        let want = want + dodge(sim, who, want);
+        let mut want = want + dodge(sim, who, want);
+        if let Some(middle) = self.ring {
+            let off = me.at - middle;
+            let past = off.length() - (ring(sim.rules().round) - INSIDE);
+            want -= off.normalize_or_zero() * past.max(0.0) * 6.0;
+        }
         let push = ((want - me.v) * 0.35).clamp_length_max(PUSH);
         if let Some(off) = near {
             // A press takes hold; it must be let up before the next.
@@ -147,6 +253,15 @@ impl Bots {
         mind.button = (mind.button || chased) && inside(&self.zone, me.at);
         Command::new(push, mind.button)
     }
+}
+
+/// The nearest ship on another side that is there.
+fn nearest_foe(sim: &Sim, who: usize) -> Option<usize> {
+    let (rules, me) = (sim.rules(), sim.ship(who).at);
+    let side = |i| rules.mode.side(i);
+    let foes = (0..sim.ships().len()).filter(|i| side(*i) != side(who) && rules.is_in(*i));
+    let far = |i: usize| sim.ship(i).at.distance(me);
+    foes.min_by(|a, b| far(*a).total_cmp(&far(*b)))
 }
 
 /// What to add to the speed a ship wants, to go round another in its way: always to its own
@@ -213,7 +328,7 @@ mod tests {
             assert!(sim.tick() < 120 * HZ, "a game of bots ends");
             let hands: Vec<Command> = (0..4).map(|i| bots.fly(&sim, i)).collect();
             sim.step(&hands);
-            paid += u32::from(sim.rules().bonus);
+            paid += u32::from(sim.rules().is_paying());
             owners.extend(sim.holder(0).filter(|o| owners.last() != Some(o)));
         }
         let scores = &sim.rules().scores;
@@ -247,5 +362,48 @@ mod tests {
         );
         assert!(taken.iter().all(|n| *n > 1), "both raid: {taken:?}");
         assert!(home > 0 && scores.iter().sum::<u32>() > 1, "{scores:?}");
+    }
+
+    /// A whole game of four bots: its end, and how often each thing happened.
+    fn game(mode: Mode) -> (Sim, Vec<Event>) {
+        let arena = Arena::of(mode);
+        let mut sim = Sim::new(&arena, mode, 4);
+        let mut bots = Bots::new(&arena);
+        let mut events = Vec::new();
+        while !sim.rules().is_over() {
+            assert!(sim.tick() < 200 * HZ, "a game of bots ends");
+            let hands: Vec<Command> = (0..4).map(|i| bots.fly(&sim, i)).collect();
+            sim.step(&hands);
+            events.extend(sim.events.iter().copied());
+        }
+        println!("{mode:?}: {:?} at {}", sim.rules().scores, sim.tick() / HZ);
+        (sim, events)
+    }
+
+    #[test]
+    fn bots_play_basketball() {
+        let (sim, _) = game(Mode::Hoops);
+        let scores = &sim.rules().scores;
+        assert!(scores.iter().sum::<u32>() > 5, "{scores:?}");
+        assert!(scores.iter().filter(|s| **s > 0).count() > 1, "{scores:?}");
+    }
+
+    #[test]
+    fn bots_wrestle_each_other_out() {
+        let (sim, events) = game(Mode::Sumo);
+        let throws = events.iter().filter(|e| matches!(e, Event::Throw { .. }));
+        assert!(throws.count() > 6);
+        assert_eq!(sim.rules().scores.iter().max(), Some(&3));
+    }
+
+    #[test]
+    fn bots_blow_each_other_up() {
+        let (sim, events) = game(Mode::Bombs);
+        let out = events.iter().filter(|e| matches!(e, Event::Out { .. }));
+        let own = |e: &&Event| matches!(e, Event::Out { who, by } if *by == Some(*who));
+        let (out, own) = (out.clone().count(), out.filter(own).count());
+        println!("{out} out, {own} by their own");
+        assert!(out > 8 && own * 3 < out, "{own} of {out}");
+        assert!(sim.rules().scores.iter().max() > Some(&4));
     }
 }

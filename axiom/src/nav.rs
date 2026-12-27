@@ -105,6 +105,18 @@ impl Nav {
         self.middle(i)
     }
 
+    /// Whether a ship could fly straight from one place to another.
+    pub fn sees(&self, a: Vec2, b: Vec2) -> bool {
+        let bits = (a.distance(b) / CELL * 1.5).ceil().max(1.0) as usize;
+        (0..=bits).all(|i| {
+            let p = (a.lerp(b, i as f32 / bits as f32) - self.low) / CELL;
+            let i = p.y as usize * self.across + p.x as usize;
+            p.min_element() >= 0.0
+                && (p.x as usize) < self.across
+                && self.open.get(i) == Some(&true)
+        })
+    }
+
     /// Whether there is a way from one place to another at all.
     pub fn joins(&self, a: Vec2, b: Vec2) -> bool {
         let way = self.way(b);

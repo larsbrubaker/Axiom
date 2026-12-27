@@ -13,7 +13,7 @@
 //! - `hands`: keys, gamepad and thumbs, turned into commands.
 //! - `run`: a sitting: the game, the camera, sparks. `crew`: whose hands fly what.
 //! - `heard`: what it sounds like.
-//! - `cavern`, `parts` (`dock`, `base`), `look`: the rock, the machines, and a frame of them for gfg-toy.
+//! - `cavern`, `parts` (`dock`, `base`, `hazards`), `look`: the rock, the machines, and a frame of them for gfg-toy.
 //! - `hud`: the words, `board`: the first screen's. `view`: the widget with all of it.
 //!
 //! Phones as controllers:
@@ -32,6 +32,7 @@ mod dock;
 pub mod flight;
 pub mod grapple;
 pub mod hands;
+mod hazards;
 pub mod heard;
 pub mod hud;
 pub mod look;

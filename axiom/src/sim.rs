@@ -19,11 +19,13 @@ use box2d_rust::world::{world_step, World};
 use box2d_rust::BodyId;
 use glam::Vec2;
 
-use crate::arena::{Arena, Outline};
+use crate::arena::Arena;
 use crate::flight::{self, fly, DT};
-use crate::grapple::{best, swirl, Aimed, Kind, Moving, Pair, CORE, KEEP_AWAY_BALL, SAMPLES};
+use crate::grapple::{
+    best, swirl, Aimed, Kind, Moving, Pair, BIG_BOMB, BOMB, CORE, KEEP_AWAY_BALL, SAMPLES, SHIP,
+};
 use crate::mode::Mode;
-use crate::rules::{Call, Rules, Seen};
+use crate::rules::{blast, Call, Field, Rules, Seen, What};
 
 /// The physics' own steps in a tick.
 const SUBSTEPS: i32 = 4;
@@ -37,6 +39,8 @@ const LEFT: f32 = 0.9;
 const STRAYED: f32 = 0.9;
 /// A parked ship moving sideways faster than this has been hit.
 const NUDGE: f32 = 0.25;
+/// A ship is held no longer than this many ticks.
+const HELD: u32 = 150;
 /// How quickly something hung up is drawn back to its hook when it is nudged, a second.
 const HOOK: f32 = 6.0;
 /// A change of speed that is worth hearing.
@@ -95,13 +99,27 @@ pub enum Event {
         by: usize,
         points: u32,
     },
+    /// Something went off that a ship had thrown.
+    Blast {
+        at: Vec2,
+        what: What,
+        by: usize,
+    },
+    /// A ship is out, by somebody's doing.
+    Out {
+        who: usize,
+        by: Option<usize>,
+    },
     Call(Call),
 }
 
 /// A beam that has hold of something.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Hold {
+    /// The thing's number; those past the last are the ships.
     pub thing: usize,
+    /// Ticks since it took hold.
+    pub age: u32,
     length: f32,
     /// Ticks the button has been down since it took hold and was let up again.
     pressed: Option<u32>,
@@ -154,7 +172,9 @@ pub struct Sim {
     kinds: Vec<Kind>,
     now: Now,
     starts: Vec<Vec2>,
-    zone: Outline,
+    field: Field,
+    /// Whether ships begin on pads; if not they hang where they start until somebody pushes.
+    pads: bool,
     pub events: Vec<Event>,
 }
 
@@ -189,6 +209,20 @@ fn round(world: &mut World, at: Vec2, (r, mass, bounce): (f32, f32, f32)) -> Bod
     body
 }
 
+fn kind_of(what: What) -> Kind {
+    match what {
+        What::Ball => KEEP_AWAY_BALL,
+        What::Core(_) => CORE,
+        What::Bomb | What::Emp => BOMB,
+        What::BigBomb => BIG_BOMB,
+    }
+}
+
+/// Where a body waits that is not there: far from any arena, and from the others.
+fn aside(body: usize) -> Vec2 {
+    Vec2::new(400.0 + 20.0 * body as f32, 400.0)
+}
+
 impl Sim {
     /// A game in `arena` for `players`, everyone on their pads. No more of them than it has
     /// places to start.
@@ -217,18 +251,15 @@ impl Sim {
             })
             .collect();
         let lots = arena.lots(mode);
-        let kind = match mode {
-            Mode::KeepAway => KEEP_AWAY_BALL,
-            Mode::Flag => CORE,
-        };
-        for lot in &lots {
+        let kinds: Vec<Kind> = lots.iter().map(|l| kind_of(l.what)).collect();
+        for (lot, kind) in lots.iter().zip(&kinds) {
             let thing = (kind.radius, kind.mass, kind.bounce);
             bodies.push(round(&mut world, lot.home, thing));
         }
         let ship = Ship {
             push: Vec2::ZERO,
             hold: None,
-            parked: true,
+            parked: !arena.pads.is_empty(),
             wheel: Vec2::ZERO,
             stick: [Vec2::ZERO; SAMPLES],
             next: 0,
@@ -237,14 +268,15 @@ impl Sim {
         Sim {
             world,
             bodies,
-            kinds: vec![kind; lots.len()],
+            kinds,
             now: Now {
                 tick: 0,
                 ships: vec![ship; players],
                 rules: Rules::new(mode, players, lots),
             },
             starts,
-            zone: arena.zone.clone(),
+            field: arena.field(),
+            pads: !arena.pads.is_empty(),
             events: Vec::new(),
         }
     }
@@ -276,12 +308,25 @@ impl Sim {
         self.body(who)
     }
 
+    /// The body of a thing, or of a ship by its number after the things.
+    fn body_of(&self, thing: usize) -> usize {
+        match thing.checked_sub(self.kinds.len()) {
+            Some(ship) => ship,
+            None => self.now.ships.len() + thing,
+        }
+    }
+
     pub fn thing(&self, i: usize) -> Moving {
-        self.body(self.now.ships.len() + i)
+        self.body(self.body_of(i))
     }
 
     pub fn kind(&self, thing: usize) -> &Kind {
-        &self.kinds[thing]
+        self.kinds.get(thing).unwrap_or(&SHIP)
+    }
+
+    /// The ship that a thing's number stands for, if it does.
+    pub fn as_ship(&self, thing: usize) -> Option<usize> {
+        thing.checked_sub(self.kinds.len())
     }
 
     pub fn things(&self) -> usize {
@@ -309,16 +354,30 @@ impl Sim {
         self.now.tick += 1;
         let before: Vec<Moving> = (0..self.bodies.len()).map(|i| self.body(i)).collect();
         let mut change = vec![-Vec2::Y * flight::GRAVITY * DT; before.len()];
-        for who in 0..self.now.ships.len() {
-            let command = commands.get(who).copied().unwrap_or_default();
+        let given = |who: usize| commands.get(who).copied().unwrap_or_default();
+        let ships = self.now.ships.len();
+        if !self.pads && (0..ships).any(|who| given(who).push() != Vec2::ZERO) {
+            self.now.rules.running = true;
+        }
+        let waits = !self.pads && (!self.now.rules.running || self.now.rules.ready > 0);
+        for who in 0..ships {
+            let able = !waits && self.now.rules.is_in(who) && self.now.rules.dead[who] == 0;
+            let command = if able { given(who) } else { Command::default() };
             self.work_beam(who, command, &before, &mut change);
         }
-        for who in 0..self.now.ships.len() {
-            self.fly(who, &before, &mut change);
+        for who in 0..ships {
+            if !self.now.rules.is_in(who) {
+                change[who] = -before[who].v;
+            } else if waits {
+                change[who] = (self.start(who) - before[who].at) * HOOK - before[who].v;
+            } else {
+                self.fly(who, &before, &mut change);
+            }
         }
-        let ships = self.now.ships.len();
         for (i, lot) in self.now.rules.lots.iter().enumerate() {
-            if lot.hung && self.holder(i).is_none() {
+            if lot.gone > 0 {
+                change[ships + i] = -before[ships + i].v;
+            } else if lot.hung && self.holder(i).is_none() {
                 let thing = before[ships + i];
                 change[ships + i] = (lot.home - thing.at) * HOOK - thing.v;
             }
@@ -329,17 +388,19 @@ impl Sim {
             body_set_linear_velocity(&mut self.world, *body, vec(before[i].v + change[i]));
         }
         world_step(&mut self.world, DT, SUBSTEPS);
+        let mut knocks = vec![0.0; before.len()];
         for (i, was) in before.iter().enumerate() {
             let now = self.body(i);
             let hard = now.v.distance(was.v + change[i]);
+            knocks[i] = hard;
             if hard > KNOCK {
                 self.events.push(Event::Knock { at: now.at, hard });
             }
         }
-        self.score();
+        self.score(&knocks[ships..]);
     }
 
-    fn score(&mut self) {
+    fn score(&mut self, knocks: &[f32]) {
         let left = |(i, at): (usize, &Vec2)| self.body(i).at.distance(*at) > LEFT;
         if !self.now.rules.running && self.starts.iter().enumerate().any(left) {
             self.now.rules.running = true;
@@ -351,18 +412,78 @@ impl Sim {
             ships: &ships,
             things: &things,
             holders: &holders,
+            knocks,
         };
-        (self.now.rules).step(&seen, &self.zone, &mut self.events);
+        let out = self.now.rules.out.clone();
+        let from = self.events.len();
+        (self.now.rules).step(&seen, &self.field, &mut self.events);
+        for i in from..self.events.len() {
+            if let Event::Blast { at, what, .. } = self.events[i] {
+                self.blow(at, what);
+            }
+        }
+        self.settle_ships(&out);
         // What the rules sent home goes there at once, off any beam.
         for (i, thing) in things.iter().enumerate() {
             let lot = self.now.rules.lots[i];
+            let body = self.now.ships.len() + i;
+            if lot.gone > 0 {
+                if thing.at != aside(body) {
+                    self.place(body, aside(body), Vec2::ZERO);
+                }
+                continue;
+            }
             if !lot.hung || (holders[i].is_none() && thing.at.distance(lot.home) < STRAYED) {
                 continue;
             }
             if let Some(who) = holders[i] {
                 self.now.ships[who].hold = None;
             }
-            self.place(self.now.ships.len() + i, lot.home, Vec2::ZERO);
+            self.place(body, lot.home, Vec2::ZERO);
+        }
+    }
+
+    /// Where a ship begins: each round, one place on.
+    fn start(&self, who: usize) -> Vec2 {
+        self.starts[(who + self.now.rules.rounds as usize) % self.starts.len()]
+    }
+
+    /// Everything near a blast is pushed away from it.
+    fn blow(&mut self, at: Vec2, what: What) {
+        let blast = blast(what);
+        for (i, id) in self.bodies.iter().enumerate() {
+            let m = self.body(i);
+            let away = m.at - at;
+            let near = 1.0 - away.length() / blast.wind.max(f32::EPSILON);
+            if near > 0.0 {
+                let v = m.v + away.normalize_or(Vec2::Y) * near * blast.push;
+                body_set_linear_velocity(&mut self.world, *id, vec(v));
+            }
+        }
+    }
+
+    /// Does to the ships what the rules said: `out` is how it was with them before.
+    fn settle_ships(&mut self, out: &[u32]) {
+        for (who, was) in out.iter().enumerate() {
+            let rules = &self.now.rules;
+            let (now, fresh) = (rules.out[who], rules.fresh);
+            if now > 0 || rules.dead[who] > 0 || fresh {
+                self.let_go(who, now > 0 || fresh);
+            }
+            if now > 0 && *was == 0 {
+                self.place(who, aside(who), Vec2::ZERO);
+            } else if (now == 0 && *was > 0) || fresh {
+                self.place(who, self.start(who), Vec2::ZERO);
+                self.now.ships[who].parked = self.pads;
+            }
+        }
+    }
+
+    /// A ship lets go of what it has, and if it is `gone`, what has it lets go as well.
+    fn let_go(&mut self, who: usize, gone: bool) {
+        self.now.ships[who].hold = None;
+        if let Some(by) = self.holder(self.kinds.len() + who).filter(|_| gone) {
+            self.now.ships[by].hold = None;
         }
     }
 
@@ -378,10 +499,14 @@ impl Sim {
         let (down, up) = (command.button && !was, was && !command.button);
         let Some(mut hold) = ship.hold else {
             if down {
-                let things = before[players..].iter().enumerate().map(|(i, m)| {
-                    let may = self.now.rules.may_take(who, i, self.holder(i));
+                let all = 0..self.kinds.len() + players;
+                let things = all.map(|i| {
+                    let may = match self.as_ship(i) {
+                        Some(other) => self.now.rules.may_take_ship(who, other),
+                        None => self.now.rules.may_take(who, i, self.holder(i)),
+                    };
                     if may {
-                        m.at
+                        before[self.body_of(i)].at
                     } else {
                         // Out of reach.
                         Vec2::INFINITY
@@ -394,9 +519,11 @@ impl Sim {
             }
             return;
         };
-        let pair = Pair::new(before[who], before[players + hold.thing]);
-        let kind = self.kinds[hold.thing];
+        let body = self.body_of(hold.thing);
+        let pair = Pair::new(before[who], before[body]);
+        let kind = *self.kind(hold.thing);
         let mut thrown = None;
+        hold.age += 1;
         if let Some(aimed) = &mut hold.aimed {
             thrown = aimed.moment(&pair, &kind);
         } else if down {
@@ -406,7 +533,7 @@ impl Sim {
                 way => way,
             };
         } else if let (Some(_), true) = (hold.pressed, up) {
-            if pair.aims(push) {
+            if pair.aims(push, &kind) {
                 let mut aimed = Aimed::new(&pair, push, hold.winding);
                 thrown = aimed.moment(&pair, &kind);
                 hold.aimed = Some(aimed);
@@ -416,11 +543,18 @@ impl Sim {
         } else if let Some(ticks) = &mut hold.pressed {
             *ticks += 1;
         }
+        if self.as_ship(hold.thing).is_some() && hold.age > HELD {
+            // Nobody is held for good.
+            thrown = thrown.or(Some(Vec2::ZERO));
+        }
         self.now.ships[who].hold = Some(hold);
         if let Some(kick) = thrown {
-            change[players + hold.thing] += kick;
-            let speed = (before[players + hold.thing].v + kick).length();
+            change[body] += kick;
+            let speed = (before[body].v + kick).length();
             self.now.ships[who].hold = None;
+            if let Some(other) = self.as_ship(hold.thing) {
+                self.now.rules.thrown(other, speed);
+            }
             self.events.push(Event::Throw { who, speed });
         }
     }
@@ -430,10 +564,18 @@ impl Sim {
         if let Some(from) = from {
             self.now.ships[from].hold = None;
         }
-        let players = self.now.ships.len();
+        if let Some(other) = self.as_ship(thing) {
+            // Taking hold of whoever has hold of you turns the tables.
+            let back = self.now.ships[other].hold;
+            if back.is_some_and(|h| self.as_ship(h.thing) == Some(who)) {
+                self.now.ships[other].hold = None;
+            }
+        }
+        let body = self.body_of(thing);
         self.now.ships[who].hold = Some(Hold {
             thing,
-            length: before[who].at.distance(before[players + thing].at),
+            age: 0,
+            length: before[who].at.distance(before[body].at),
             pressed: None,
             way: 0.0,
             aimed: None,
@@ -444,7 +586,10 @@ impl Sim {
 
     /// The engine, the flywheel and the beam.
     fn fly(&mut self, who: usize, before: &[Moving], change: &mut [Vec2]) {
-        let players = self.now.ships.len();
+        let held = self.now.ships[who]
+            .hold
+            .map(|h| (*self.kind(h.thing), self.body_of(h.thing)));
+        let powered = self.now.rules.dead[who] == 0;
         let ship = &mut self.now.ships[who];
         // A nudge from someone else sets it free as well.
         ship.parked &= ship.push == Vec2::ZERO && before[who].v.x.abs() < NUDGE;
@@ -453,23 +598,24 @@ impl Sim {
             return;
         }
         let winding = ship.hold.is_some_and(|h| h.winding != 0.0);
-        change[who] += fly(&mut ship.wheel, ship.push, before[who].v, winding);
-        let Some(hold) = &mut ship.hold else {
+        if powered {
+            change[who] += fly(&mut ship.wheel, ship.push, before[who].v, winding);
+        }
+        let (Some(hold), Some((kind, body))) = (&mut ship.hold, held) else {
             return;
         };
-        let kind = &self.kinds[hold.thing];
-        let pair = Pair::new(before[who], before[players + hold.thing]);
+        let pair = Pair::new(before[who], before[body]);
         let held = hold.pressed.is_some_and(|t| t >= WIND_AFTER);
         let way = match hold.aimed {
             Some(aimed) => aimed.swirl,
             None if held => hold.way,
             None => swirl(&ship.stick, ship.next),
         };
-        let pulled = pair.pull(&mut hold.length, kind);
-        let (a, b, winding) = pair.wind(way, held, kind);
+        let pulled = pair.pull(&mut hold.length, &kind);
+        let (a, b, winding) = pair.wind(way, held, &kind);
         hold.winding = winding;
         change[who] += pulled.0 + a;
-        change[players + hold.thing] += pulled.1 + b;
+        change[body] += pulled.1 + b;
     }
 
     /// Puts a ship, or the thing after the last ship, somewhere: for tests and tools.
@@ -508,6 +654,16 @@ impl Sim {
         eat(self.now.rules.left);
         self.now.rules.scores.iter().for_each(|s| eat(*s));
         (self.now.rules.lots.iter()).for_each(|l| eat(l.idle << 1 | u32::from(l.hung)));
+        let rules = &self.now.rules;
+        rules
+            .out
+            .iter()
+            .chain(&rules.dead)
+            .chain(&rules.slips)
+            .for_each(|n| eat(*n));
+        eat(rules.rounds);
+        eat(rules.round);
+        eat(rules.ready);
         for i in 0..self.bodies.len() {
             let m = self.body(i);
             for n in [m.at.x, m.at.y, m.v.x, m.v.y] {

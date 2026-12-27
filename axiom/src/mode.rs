@@ -10,6 +10,12 @@ pub enum Mode {
     KeepAway,
     /// Two teams, a core each: bring theirs home.
     Flag,
+    /// Basketball.
+    Hoops,
+    /// Out of the ring with everyone else.
+    Sumo,
+    /// Bombs.
+    Bombs,
 }
 
 /// A ship's name and colour, sRGB.
@@ -30,7 +36,13 @@ const TEAMS: [Seat; 4] = [
 ];
 
 impl Mode {
-    pub const ALL: [Mode; 2] = [Mode::KeepAway, Mode::Flag];
+    pub const ALL: [Mode; 5] = [
+        Mode::KeepAway,
+        Mode::Flag,
+        Mode::Hoops,
+        Mode::Sumo,
+        Mode::Bombs,
+    ];
 
     pub fn next(self) -> Mode {
         let at = Mode::ALL.iter().position(|m| *m == self).unwrap_or(0);
@@ -50,6 +62,9 @@ impl Mode {
         match self {
             Mode::KeepAway => "Keep Away",
             Mode::Flag => "Capture the Flag",
+            Mode::Hoops => "Basketball",
+            Mode::Sumo => "Sumo",
+            Mode::Bombs => "Death Match",
         }
     }
 
@@ -58,6 +73,9 @@ impl Mode {
         match self {
             Mode::KeepAway => "Keep Away",
             Mode::Flag => "Flag",
+            Mode::Hoops => "Hoops",
+            Mode::Sumo => "Sumo",
+            Mode::Bombs => "Bombs",
         }
     }
 
@@ -66,6 +84,9 @@ impl Mode {
         match self {
             Mode::KeepAway => "Hold the ball. In the hoops it pays ten times over.",
             Mode::Flag => "Haul their core home while yours is safe. First to three.",
+            Mode::Hoops => "Down through the hoop. Throw from further for more. First to ten.",
+            Mode::Sumo => "Do not touch the ring. Grab the others and throw them at it.",
+            Mode::Bombs => "Grab a bomb, wind it up, throw it at somebody. First to ten.",
         }
     }
 
@@ -77,7 +98,7 @@ impl Mode {
     pub fn length(self) -> u32 {
         match self {
             Mode::KeepAway => 90 * HZ,
-            Mode::Flag => 180 * HZ,
+            _ => 180 * HZ,
         }
     }
 

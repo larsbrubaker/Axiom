@@ -9,6 +9,9 @@
 //! - `start x y`: where a ship begins, on its pad. In seat order.
 //! - `ball x y`: where the ball begins.
 //! - `core x y`: a side's base, where its core hangs. In side order.
+//! - `hoop x y`: the middle of a hoop to throw a ball down through; its rim is solid.
+//! - `circle x y`: the middle of the ring nobody may touch.
+//! - `bomb x y`, `big x y`, `emp x y`: where one hangs.
 //! - `via x y`: a way round that the second ship of a side may take: not the shortest.
 //! - `zone x y ...`: the outline of where the ball earns the bonus; `ring x y`: the ring round it.
 //! - `light x y z  reach strength  r g b`: a lamp in the cavern, for the picture only.
@@ -16,7 +19,7 @@
 use glam::{Vec2, Vec3};
 
 use crate::mode::Mode;
-use crate::rules::Lot;
+use crate::rules::{Field, Lot, What, RIM};
 
 pub type Outline = Vec<Vec2>;
 
@@ -45,6 +48,11 @@ pub struct Arena {
     pub ball: Vec2,
     pub cores: Vec<Vec2>,
     pub via: Option<Vec2>,
+    pub hoop: Option<Vec2>,
+    pub circle: Option<Vec2>,
+    pub bombs: Vec<(What, Vec2)>,
+    /// The two ends of the hoop's rim, as it is cut by the ships' plane.
+    rim: Vec<Outline>,
     pub zone: Outline,
     pub ring: Option<Vec2>,
     pub lights: Vec<Light>,
@@ -52,6 +60,9 @@ pub struct Arena {
 
 const ROUND_ONE: &str = include_str!("../levels/round_one.arena");
 const TWIN_FURNACES: &str = include_str!("../levels/twin_furnaces.arena");
+const HIGH_COURT: &str = include_str!("../levels/high_court.arena");
+const THE_CIRCLE: &str = include_str!("../levels/the_circle.arena");
+const POWDER_KEEP: &str = include_str!("../levels/powder_keep.arena");
 
 impl Arena {
     /// The first of the original's Keep Away arenas for four.
@@ -64,6 +75,9 @@ impl Arena {
         let text = match mode {
             Mode::KeepAway => ROUND_ONE,
             Mode::Flag => TWIN_FURNACES,
+            Mode::Hoops => HIGH_COURT,
+            Mode::Sumo => THE_CIRCLE,
+            Mode::Bombs => POWDER_KEEP,
         };
         Arena::read(text).expect("a level that ships with the game reads")
     }
@@ -71,17 +85,27 @@ impl Arena {
     /// What is loose in it at the start.
     pub fn lots(&self, mode: Mode) -> Vec<Lot> {
         match mode {
-            Mode::KeepAway => vec![Lot::at(self.ball, None)],
+            Mode::KeepAway | Mode::Hoops => vec![Lot::new(What::Ball, self.ball)],
+            Mode::Sumo => Vec::new(),
+            Mode::Bombs => self.bombs.iter().map(|b| Lot::new(b.0, b.1)).collect(),
             Mode::Flag => (self.cores.iter().enumerate())
-                .map(|(side, home)| Lot::at(*home, Some(side)))
+                .map(|(side, home)| Lot::new(What::Core(side), *home))
                 .collect(),
+        }
+    }
+
+    /// The places in it the rules go by.
+    pub fn field(&self) -> Field {
+        Field {
+            zone: self.zone.clone(),
+            hoop: self.hoop,
+            ring: self.circle,
         }
     }
 
     /// Reads a level, or says which line is wrong.
     pub fn read(text: &str) -> Result<Arena, String> {
         let mut arena = Arena::default();
-        let mut has_ball = false;
         for (i, line) in text.lines().enumerate() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
@@ -124,7 +148,16 @@ impl Arena {
                 "start" => arena.starts.push(point()?),
                 "via" => arena.via = Some(point()?),
                 "core" => arena.cores.push(point()?),
-                "ball" => (arena.ball, has_ball) = (point()?, true),
+                "ball" => arena.ball = point()?,
+                "hoop" => {
+                    let at = point()?;
+                    arena.hoop = Some(at);
+                    arena.rim = [-RIM, RIM].map(|x| post(at + Vec2::X * x)).to_vec();
+                }
+                "circle" => arena.circle = Some(point()?),
+                "bomb" => arena.bombs.push((What::Bomb, point()?)),
+                "big" => arena.bombs.push((What::BigBomb, point()?)),
+                "emp" => arena.bombs.push((What::Emp, point()?)),
                 "zone" => arena.zone = points(&n)?,
                 "ring" => arena.ring = Some(point()?),
                 "light" => match n[..] {
@@ -142,15 +175,14 @@ impl Arena {
         match () {
             _ if arena.rocks.is_empty() => Err("a level needs rock".into()),
             _ if arena.starts.is_empty() => Err("a level needs somewhere to start".into()),
-            _ if !has_ball && arena.cores.is_empty() => Err("a level needs a ball or cores".into()),
             _ => Ok(arena),
         }
     }
 
-    /// Every solid outline: rock, pads and lamps.
+    /// Every solid outline: rock, pads, lamps and a hoop's rim.
     pub fn solids(&self) -> impl Iterator<Item = &Outline> {
         let fixtures = self.pads.iter().chain(&self.lamps).map(|f| &f.outline);
-        self.rocks.iter().chain(fixtures)
+        self.rocks.iter().chain(fixtures).chain(&self.rim)
     }
 
     /// The corners of a box round all the rock.
@@ -186,6 +218,16 @@ pub fn inside(outline: &[Vec2], p: Vec2) -> bool {
         (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x
     });
     crossings.count() % 2 == 1
+}
+
+/// How thick a hoop's rim is, half across.
+pub const POST: f32 = 0.15;
+
+fn post(at: Vec2) -> Outline {
+    const R: f32 = POST * std::f32::consts::FRAC_1_SQRT_2;
+    let round = [(POST, 0.0), (R, R), (0.0, POST), (-R, R)].map(Vec2::from);
+    let back = round.map(|p| -p);
+    round.into_iter().chain(back).map(|p| at + p).collect()
 }
 
 /// The physics takes a loop's solid side from the way it winds.
@@ -232,10 +274,29 @@ mod tests {
     }
 
     #[test]
+    fn every_game_has_a_place_with_all_it_needs() {
+        for mode in Mode::ALL {
+            let (a, lots) = (Arena::of(mode), Arena::of(mode).lots(mode));
+            assert_eq!(a.starts.len(), 4, "{mode:?}");
+            for at in a.starts.iter().chain(lots.iter().map(|l| &l.home)) {
+                let mut depths = a.solids().map(|s| depth(s, *at));
+                assert!(depths.all(|d| d < -0.45), "{mode:?}: {at} is in the open");
+            }
+            let field = a.field();
+            assert!(!lots.is_empty() || mode == Mode::Sumo, "{mode:?}");
+            assert!(lots.iter().all(|l| l.home != Vec2::ZERO), "each says where");
+            assert_eq!(field.hoop.is_some(), mode == Mode::Hoops);
+            assert_eq!(field.ring.is_some(), mode == Mode::Sumo);
+        }
+    }
+
+    #[test]
     fn a_bad_line_is_named() {
         let said = Arena::read("name x\nrock 0 0 1 z").unwrap_err();
         assert!(said.starts_with("line 2: rock"), "{said}");
-        assert!(Arena::read("rock 0 0 1 0 1 1\nstart 0 5").is_err());
+        assert!(Arena::read("rock 0 0 1 0 1 1").is_err(), "nowhere to start");
+        assert!(Arena::read("start 0 5").is_err(), "no rock");
+        assert!(Arena::read("rock 0 0 1 0 1 1\nstart 0 5\nball 3").is_err());
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! What a frame of the game sounds like, and feels like on a phone: how loud what goes on is, and
 //! what just happened. A shell with a speaker plays it; `wire` carries what happened to a phone.
 
-use crate::rules::Call;
+use crate::rules::{Call, What};
 use crate::run::Session;
 use crate::sim::Event;
 
@@ -25,6 +25,9 @@ pub enum Tone {
     /// A point: ours, or anyone's to a screen they share; and one for the others.
     Point,
     Lost,
+    /// Something went off, how big, 0 to 1; a ship is out.
+    Blast(f32),
+    Out,
     /// The game begins.
     Go,
     /// The last stretch; one of the last seconds; the end.
@@ -64,6 +67,11 @@ pub fn tone(event: &Event) -> Option<Tone> {
         Event::Taken(_) => Tone::Taken,
         Event::Home(_) => Tone::Home,
         Event::Point { .. } => Tone::Point,
+        Event::Blast { what, .. } => Tone::Blast(match what {
+            What::BigBomb => 1.0,
+            _ => 0.4,
+        }),
+        Event::Out { .. } => Tone::Out,
         Event::Call(Call::Bell) => Tone::Bell,
         Event::Call(Call::Beep) => Tone::Beep,
         Event::Call(Call::Over) => Tone::Over,
@@ -85,7 +93,7 @@ impl Heard {
             engine: if going { (engine / 2.0).min(1.0) } else { 0.0 },
             beam: going && hold.is_some(),
             winding: hold.map_or(0.0, |h| h.winding.abs().min(1.0)),
-            bonus: going && rules.bonus,
+            bonus: going && rules.is_paying(),
             tones: events.iter().filter_map(tone).collect(),
         }
     }

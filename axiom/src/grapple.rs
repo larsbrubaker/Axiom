@@ -23,8 +23,9 @@ pub const SAMPLES: usize = 30;
 const FULL_SWIRL: f32 = 13.0;
 const SWIRL: f32 = 0.26;
 
-/// Turning faster than this, radians a second, a throw is aimed, if the push is more than half.
-const AIMED_ABOVE: f32 = 12.0;
+/// Turning at this much of the fastest it can be wound, a throw is aimed, if the push is more
+/// than half.
+const AIMED: f32 = 0.9;
 const AIMED_PUSH: f32 = 0.5;
 
 /// What a thing that can be grappled weighs and how it takes to being wound up.
@@ -66,6 +67,31 @@ pub const CORE: Kind = Kind {
     bounce: 0.25,
     wind_to: 10.0,
     kick: 0.3,
+    ..KEEP_AWAY_BALL
+};
+
+pub const BOMB: Kind = Kind {
+    radius: 0.38,
+    bounce: 0.3,
+    ..KEEP_AWAY_BALL
+};
+
+pub const BIG_BOMB: Kind = Kind {
+    radius: 0.62,
+    mass: 0.8,
+    bounce: 0.2,
+    wind_to: 10.0,
+    ..KEEP_AWAY_BALL
+};
+
+/// A ship on another's beam. Two of a weight swing round each other.
+pub const SHIP: Kind = Kind {
+    radius: crate::flight::RADIUS,
+    mass: MASS,
+    bounce: crate::flight::BOUNCE,
+    wind_to: 8.5,
+    wind_force: 20.0,
+    kick: 0.8,
     ..KEEP_AWAY_BALL
 };
 
@@ -177,8 +203,8 @@ impl Pair {
     }
 
     /// Whether letting go now should wait and aim along `push`.
-    pub fn aims(&self, push: Vec2) -> bool {
-        self.turning().abs() > AIMED_ABOVE && push.length() > AIMED_PUSH
+    pub fn aims(&self, push: Vec2, kind: &Kind) -> bool {
+        self.turning().abs() > kind.wind_to * AIMED && push.length() > AIMED_PUSH
     }
 
     /// The thing's change of velocity when it is let go of at once: along the way it swings.
@@ -212,7 +238,8 @@ impl Aimed {
         let (old, now) = (self.last, pair.relative());
         let past = old.perp_dot(self.toward) * self.toward.perp_dot(now) >= 0.0;
         self.last = now;
-        let now = (past && old.dot(self.toward) > 0.0) || pair.turning().abs() <= AIMED_ABOVE;
+        let now =
+            (past && old.dot(self.toward) > 0.0) || pair.turning().abs() <= kind.wind_to * AIMED;
         now.then_some(pair.thing.v * kind.kick)
     }
 }
@@ -307,7 +334,7 @@ mod tests {
             )
         };
         let first = at(-1.0);
-        assert!(first.aims(Vec2::Y));
+        assert!(first.aims(Vec2::Y, &BALL));
         let mut aimed = Aimed::new(&first, Vec2::Y, 1.0);
         let mut a = -1.0f32;
         let kick = loop {

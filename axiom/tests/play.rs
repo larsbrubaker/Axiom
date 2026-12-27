@@ -2,6 +2,7 @@
 //! going back to a tick.
 
 use axiom::arena::Arena;
+use axiom::bot::Bots;
 use axiom::mode::Mode;
 use axiom::sim::{Command, Event, Sim};
 use glam::Vec2;
@@ -211,4 +212,110 @@ fn a_core_brought_home_scores_and_is_back_at_its_own_base_at_once() {
         (None, &[1, 0][..])
     );
     assert!(sim.thing(1).at.distance(red) < 0.1 && sim.rules().lots[1].hung);
+}
+
+#[test]
+fn every_game_can_be_saved_and_gone_back_to() {
+    for mode in Mode::ALL {
+        let arena = Arena::of(mode);
+        let mut sim = Sim::new(&arena, mode, 4);
+        let mut bots = Bots::new(&arena);
+        let mut played = Vec::new();
+        let (mut saved, mut hashes) = (sim.save(), Vec::new());
+        for t in 0..2400 {
+            if t == 900 {
+                saved = sim.save();
+            }
+            let hands: Vec<Command> = (0..4).map(|i| bots.fly(&sim, i)).collect();
+            sim.step(&hands);
+            played.push(hands);
+            hashes.push(sim.hash());
+        }
+        let mut again = Sim::new(&arena, mode, 4);
+        assert!(again.restore(&saved));
+        for t in 900..2400 {
+            again.step(&played[t]);
+            assert_eq!(again.hash(), hashes[t], "{mode:?}, tick {t}");
+        }
+    }
+}
+
+#[test]
+fn a_ball_dropped_through_the_hoop_scores_for_whoever_threw_it() {
+    let arena = Arena::of(Mode::Hoops);
+    let hoop = arena.hoop.unwrap();
+    let mut sim = Sim::new(&arena, Mode::Hoops, 2);
+    sim.place(1, arena.ball + Vec2::X * 1.9, Vec2::ZERO);
+    run(&mut sim, 1, &[hand(0., 0., false), hand(0., 0., true)]);
+    assert_eq!(sim.holder(0), Some(1));
+    // Off the beam, and let fall from over the rim.
+    sim.place(1, hoop + Vec2::X * 8.0, Vec2::ZERO);
+    run(&mut sim, 1, &[]);
+    sim.place(2, hoop + Vec2::new(0.3, 2.0), Vec2::ZERO);
+    let events = run(&mut sim, 120, &[]);
+    assert!(events
+        .iter()
+        .any(|e| matches!(e, Event::Point { by: 1, .. })));
+    run(&mut sim, 30, &[]);
+    assert!(
+        sim.thing(0).at.distance(arena.ball) < 0.1,
+        "back in the middle"
+    );
+}
+
+#[test]
+fn in_sumo_a_ship_is_wound_up_and_thrown_out_of_the_ring() {
+    let arena = Arena::of(Mode::Sumo);
+    let mut sim = Sim::new(&arena, Mode::Sumo, 2);
+    run(&mut sim, 1, &[hand(0.0, 0.1, false)]);
+    sim.place(0, Vec2::ZERO, Vec2::ZERO);
+    sim.place(1, Vec2::X * 1.9, Vec2::ZERO);
+    run(&mut sim, 1, &[hand(0., 0., true)]);
+    assert_eq!(
+        sim.holder(1),
+        Some(0),
+        "with nothing loose about, ships are numbered from 0"
+    );
+    run(&mut sim, 1, &[hand(1., 0., false)]);
+    run(&mut sim, 80, &[hand(1., 0., true)]);
+    let events = run(&mut sim, 90, &[hand(1., 0., false)]);
+    assert!(
+        events.contains(&Event::Out { who: 1, by: None }),
+        "{events:?}"
+    );
+    assert_eq!(sim.rules().scores, [1, 0]);
+}
+
+#[test]
+fn a_bomb_puts_a_ship_out_and_it_comes_back_to_its_dock() {
+    let arena = Arena::of(Mode::Bombs);
+    let mut sim = Sim::new(&arena, Mode::Bombs, 2);
+    let bomb = sim.thing(0).at;
+    sim.place(0, bomb + Vec2::X * 1.9, Vec2::ZERO);
+    let grab = [hand(0., 0., true)];
+    run(&mut sim, 1, &grab);
+    assert_eq!(sim.holder(0), Some(0));
+    run(&mut sim, 1, &[]);
+    // Tossed, with the other ship where it comes down.
+    run(&mut sim, 1, &grab);
+    run(&mut sim, 1, &[]);
+    assert_eq!(sim.holder(0), None);
+    sim.place(0, bomb + Vec2::X * 8.0, Vec2::ZERO);
+    let at = sim.thing(0).at;
+    sim.place(1, at - Vec2::Y * 1.6, Vec2::ZERO);
+    let events = run(&mut sim, 60, &[]);
+    let out = Event::Out {
+        who: 1,
+        by: Some(0),
+    };
+    assert!(events.contains(&out), "{events:?}");
+    assert!(!sim.rules().is_in(1) && sim.rules().scores == [1, 0]);
+    run(&mut sim, 200, &[]);
+    let (at, home) = (sim.ship(1), arena.starts[1]);
+    assert!(
+        sim.rules().is_in(1) && at.at.distance(home) < 0.5,
+        "{at:?} {home} {:?}",
+        sim.rules().out
+    );
+    assert!(sim.rules().lots[0].hung, "and there is another bomb");
 }

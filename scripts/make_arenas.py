@@ -116,5 +116,75 @@ def twin_furnaces():
     a.write("twin_furnaces")
 
 
+def high_court():
+    """Basketball: one hoop in the middle, room to shoot from both sides, ledges to bank off."""
+    a = Level("High Court", 11)
+    a.cavern(
+        [[-24, 2], [-18, 3], [-17, 6.4], [-14, 9.2], [-10, 10.6], [-5, 11.4], [0, 11.7]],
+        [[-24, 2], [-18.2, 0.6], [-18, -3], [-17, -6.4], [-15, -7.6], [-10, -7.5], [-7, -7.5],
+         [-5, -7.7], [-3, -8.8], [0, -9.2]],
+        17, -15)
+    a.rock([[-19, 0.4], [-15.6, 0.3], [-13.6, -0.3], [-14.2, -1.2], [-16.4, -1.7], [-19, -1.8]],
+           both=True)
+    a.rock([[-7.8, 6.7], [-6.6, 6.5], [-6.2, 5.6], [-6.9, 4.9], [-8.1, 5.1], [-8.6, 5.9]], both=True)
+    for x in (-13.6, 13.6, -9.2, 9.2):
+        a.dock(x, -6.1)
+    a.put("ball", (0, -5.4))
+    a.put("hoop", (0, 3.4))
+    a.light((0, -8.2, 1.6), 9, 1.0, WARM)
+    a.light((-12, 1.5, 2.2), 13, 0.5, COLD)
+    a.light((12, 1.5, 2.2), 13, 0.5, COLD)
+    a.light((0, 8.5, 2.4), 11, 0.6, DUSK)
+    a.write("high_court")
+
+
+def the_circle():
+    """Sumo: a round hollow, a little bigger than the ring of light that hangs in it."""
+    a = Level("The Circle", 5)
+    def side(way):
+        turns = [math.radians(d) for d in range(180, 89, -15)]
+        return [[-24, 0]] + [[11.3 * math.cos(t), way * 11.3 * math.sin(t)] for t in turns]
+    a.cavern(side(1), side(-1), 17, -17)
+    a.put("circle", (0, 0))
+    for at in ((-5, 0), (5, 0), (0, 5), (0, -5)):
+        a.put("start", at)
+    a.light((-8, -6, 1.8), 11, 0.7, WARM)
+    a.light((8, -6, 1.8), 11, 0.7, WARM)
+    a.light((0, 8, 2.2), 12, 0.6, DUSK)
+    a.write("the_circle")
+
+
+def powder_keep():
+    """Death match: bombs hung in the open, rock to duck behind, a dock in every corner."""
+    a = Level("Powder Keep", 23)
+    a.cavern(
+        [[-27, 1], [-20.6, 2.4], [-19.6, 6], [-16.6, 8.6], [-12, 9.6], [-7, 8.8], [-3.4, 10.0], [0, 10.4]],
+        [[-27, 1], [-20.8, -1], [-20.6, -4], [-19.4, -7.0], [-17.8, -7.6], [-13, -7.5], [-9.6, -7.6],
+         [-8, -7.5], [-3, -7.6], [-1.6, -8.4], [0, -8.7]],
+        16, -14)
+    a.rock([[-13.4, 2.8], [-11.6, 2.6], [-10.2, 1.2], [-10.6, -0.4], [-12.2, -1.2], [-14, -0.4],
+            [-14.6, 1.2]], both=True)
+    a.rock([[-6.6, -1.6], [-4.8, -1.4], [-3.8, -2.4], [-4.8, -3.4], [-6.6, -3.2], [-7.4, -2.4]], both=True)
+    a.middle_rock([[0, 5.0], [-1.8, 4.8], [-3.2, 3.9], [-2.6, 3.0], [-1.2, 2.6], [0, 2.5]])
+    for x in (-15.6, 15.6, -5.6, 5.6):
+        a.dock(x, -6.1)
+    a.put("bomb", (-17, 3.4))
+    a.put("bomb", (17, 3.4))
+    a.put("bomb", (-7.6, 3.4))
+    a.put("bomb", (7.6, 3.4))
+    a.put("bomb", (-9.6, -4.0))
+    a.put("bomb", (9.6, -4.0))
+    a.put("big", (0, 0.2))
+    a.put("emp", (0, 7.4))
+    a.light((0, -7.4, 1.6), 9, 1.1, WARM)
+    a.light((-15, 4, 2.2), 12, 0.6, WARM)
+    a.light((15, 4, 2.2), 12, 0.6, WARM)
+    a.light((0, 8, 2.4), 11, 0.5, COLD)
+    a.write("powder_keep")
+
+
 if __name__ == "__main__":
     twin_furnaces()
+    high_court()
+    the_circle()
+    powder_keep()

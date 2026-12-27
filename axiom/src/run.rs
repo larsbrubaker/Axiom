@@ -12,8 +12,10 @@ use crate::bot::Bots;
 pub use crate::crew::Setup;
 use crate::crew::{Crew, Pilot, SHIPS};
 use crate::flight::{DT, RADIUS};
+use crate::grapple::Moving;
 use crate::hands::{Finger, Hands};
 use crate::mode::Mode;
+use crate::rules::{blast, ring, What};
 use crate::sim::{Command, Event, Saved, Sim};
 use crate::wire::Stage;
 
@@ -91,6 +93,24 @@ impl Looks {
     }
 }
 
+/// Something that went off, still to be seen.
+#[derive(Clone, Copy, Debug)]
+pub struct Boom {
+    pub at: Vec2,
+    pub what: What,
+    pub by: usize,
+    /// Seconds.
+    pub age: f32,
+}
+
+/// Seconds a blast is seen, and what was scored is written up.
+pub const BOOM: f32 = 0.55;
+const SAID: f32 = 1.8;
+/// Nothing moves this far in a tick: it was put there.
+const JUMP: f32 = 2.0;
+/// The nearest the camera comes where things fly at you.
+const WARY: f32 = 7.6;
+
 /// Where something is, now and a tick ago.
 #[derive(Clone, Copy, Debug)]
 struct Seen {
@@ -113,6 +133,9 @@ pub struct Session {
     pub given: Option<Vec<Command>>,
     pub looks: Vec<Looks>,
     pub sparks: Vec<Spark>,
+    pub booms: Vec<Boom>,
+    /// What was last scored, in whose colour, and seconds since.
+    pub said: Option<(String, usize, f32)>,
     /// Seconds since the game began, or ended.
     pub age: f32,
     /// A camera a tool has put somewhere.
@@ -151,6 +174,8 @@ impl Session {
             given: None,
             looks: Vec::new(),
             sparks: Vec::new(),
+            booms: Vec::new(),
+            said: None,
             age: 0.0,
             eye: None,
             bots,
@@ -174,6 +199,8 @@ impl Session {
             })
             .collect();
         self.sparks.clear();
+        self.booms.clear();
+        self.said = None;
         self.view = None;
         self.age = 0.0;
     }
@@ -325,9 +352,11 @@ impl Session {
         }
         self.sim.step(&hands);
         for i in 0..self.seen.len() {
+            let (was, now) = (self.seen[i].now, self.at_now(i));
+            let jumped = was.distance(now) > JUMP;
             self.seen[i] = Seen {
-                was: self.seen[i].now,
-                now: self.at_now(i),
+                was: if jumped { now } else { was },
+                now,
             };
         }
         let events = std::mem::take(&mut self.sim.events);
@@ -358,24 +387,63 @@ impl Session {
             }
             Event::Miss(who) => self.looks[who].missed = 0.0,
             Event::Home(side) => {
-                let at = self.sim.rules().lots.iter().find(|l| l.side == Some(side));
+                let at = self
+                    .sim
+                    .rules()
+                    .lots
+                    .iter()
+                    .find(|l| l.side() == Some(side));
                 if let Some(at) = at.map(|l| l.home) {
                     self.burst(at, 20, 4.0, Some(side));
                 }
             }
-            Event::Point { side, by, .. } => {
-                let base = self.sim.rules().lots.iter().find(|l| l.side == Some(side));
-                let at = base.map_or(self.at_now(by), |l| l.home);
+            Event::Point { side, by, points } => {
+                self.said = Some((self.praise(side, points), side, 0.0));
+                let base = self
+                    .sim
+                    .rules()
+                    .lots
+                    .iter()
+                    .find(|l| l.side() == Some(side));
+                let at = base.map(|l| l.home).or(self.arena.hoop);
+                let at = at.unwrap_or(self.at_now(by));
                 self.burst(at, 40, 7.0, Some(side));
             }
+            Event::Blast { at, what, by } => {
+                let big = blast(what).reach;
+                self.burst(at, (big * 11.0) as usize, big * 3.4, None);
+                self.booms.push(Boom {
+                    at,
+                    what,
+                    by,
+                    age: 0.0,
+                });
+            }
+            // Where it was: the simulation has put it aside.
+            Event::Out { who, .. } => self.burst(self.seen[who].was, 34, 7.0, Some(who)),
             Event::Taken(_) | Event::Call(_) => {}
+        }
+    }
+
+    /// What a point is told as.
+    fn praise(&self, side: usize, points: u32) -> String {
+        let name = self.mode.name(side);
+        match self.mode {
+            Mode::Hoops if points > 1 => format!("{name} for {points}!"),
+            Mode::Hoops => format!("{name} scores"),
+            Mode::Sumo => format!("{name} takes the round"),
+            Mode::Bombs => format!("{name} got one"),
+            Mode::Flag | Mode::KeepAway => format!("Point to {name}"),
         }
     }
 
     /// The thing a ship's beam has, or has just let go of: the nearest.
     fn reached(&self, who: usize) -> Vec2 {
         let (me, ships) = (self.at_now(who), self.sim.ships().len());
-        let all = (ships..self.seen.len()).map(|i| self.at_now(i));
+        // With nothing loose about, it is another ship.
+        let from = if ships < self.seen.len() { ships } else { 0 };
+        let all = (from..self.seen.len()).filter(|i| *i != who);
+        let all = all.map(|i| self.at_now(i));
         all.min_by(|a, b| a.distance(me).total_cmp(&b.distance(me)))
             .unwrap_or(me)
     }
@@ -429,6 +497,10 @@ impl Session {
             s.at += s.v * dt;
         }
         self.sparks.retain(|s| s.age < s.life);
+        self.booms.iter_mut().for_each(|b| b.age += dt);
+        self.booms.retain(|b| b.age < BOOM);
+        let said = self.said.take().map(|(s, who, age)| (s, who, age + dt));
+        self.said = said.filter(|s| s.2 < SAID);
         let want = self.frame(aspect);
         self.view = Some(match self.view {
             Some((at, half)) => (
@@ -442,6 +514,13 @@ impl Session {
 
     /// Before anyone flies: the docks, low in the picture, the game's name over them.
     fn docked(&self, aspect: f32) -> (Vec2, f32) {
+        if let Some(middle) = self.arena.circle {
+            // The whole ring, below the words.
+            const SHARE: f32 = 0.54;
+            let half = ring(0) / SHARE.min(aspect * 0.96);
+            let up = (half - ring(0)).max(0.0) - half * 0.03;
+            return (middle + Vec2::Y * up.min(half * (1.0 - SHARE)), half);
+        }
         // An upright picture has no room for both sides of a wide arena: there it is the side of
         // whoever is here.
         let mine = (0..self.sim.ships().len()).find(|i| !self.is_bot(*i));
@@ -460,23 +539,44 @@ impl Session {
     /// The middle and half height of the picture that has everyone in it: what is loose, and
     /// whoever a person flies, and a little of where each is going.
     fn frame(&self, aspect: f32) -> (Vec2, f32) {
+        if let (Some(middle), true) = (self.arena.circle, self.stage() != Stage::Lobby) {
+            // The whole ring, from first to last, under the scores.
+            let half = (ring(0) + 0.7) / aspect.min(1.0 - PLATES / 2.0);
+            let up = if aspect < 1.0 { 0.0 } else { PLATES / 2.0 };
+            return (middle + Vec2::Y * half * up, half);
+        }
         if self.stage() == Stage::Lobby {
             return self.docked(aspect);
         }
         let ships = self.sim.ships().len();
-        let people = (0..ships).filter(|i| !self.is_bot(*i) || self.is_show());
+        let flown = |i: &usize| !self.is_bot(*i) || self.is_show();
+        let there = |i: &usize| self.sim.rules().is_in(*i);
+        let people = (0..ships).filter(|i| flown(i) && there(i));
         let lots = self.sim.rules().lots.iter().enumerate();
         let loose = lots
-            .filter(|(_, l)| !l.hung)
+            .filter(|(_, l)| l.is_loose())
             .map(|(i, _)| self.sim.thing(i));
-        let all = people.map(|i| self.sim.ship(i)).chain(loose);
+        let fixed = self.arena.hoop.map(|at| Moving { at, v: Vec2::ZERO });
+        let mut all = (people.map(|i| self.sim.ship(i)))
+            .chain(loose)
+            .chain(fixed)
+            .peekable();
+        if let (None, Some(view)) = (all.peek(), self.view) {
+            // Whoever it follows is out for a moment.
+            return view;
+        }
         let (low, high) = all
             .flat_map(|m| [m.at, m.at + m.v * 0.3])
             .fold((Vec2::INFINITY, Vec2::NEG_INFINITY), |(l, h), p| {
                 (l.min(p), h.max(p))
             });
         let half = (high - low) / 2.0 + MARGIN;
-        let least = CLOSE / aspect.min(1.0);
+        let close = if self.mode == Mode::Bombs {
+            WARY
+        } else {
+            CLOSE
+        };
+        let least = close / aspect.min(1.0);
         let half = (half.y * (1.0 + PLATES / 2.0))
             .max(half.x / aspect)
             .max(least);
@@ -527,7 +627,10 @@ impl Session {
     }
 
     pub fn thing_at(&self, thing: usize) -> Vec2 {
-        self.between(self.sim.ships().len() + thing)
+        self.between(match self.sim.as_ship(thing) {
+            Some(ship) => ship,
+            None => self.sim.ships().len() + thing,
+        })
     }
 
     /// How tight a ship's beam is drawn: where it leaves the hull.

@@ -143,7 +143,29 @@ pub fn draw(ctx: &mut dyn DrawCtx, session: &Session, size: Vec2, room: Room) {
         );
     } else if session.stage() == Stage::Lobby {
         board::draw(ctx, session, size, room);
-    } else if rules.bonus {
+    } else if let Some((words, side, age)) = &session.said {
+        let grow = 1.0 + 0.5 * (1.0 - age * 6.0).max(0.0);
+        let at = (cx, top - 40.0 * u);
+        text(
+            ctx,
+            words,
+            at,
+            28.0 * u * grow,
+            size.x * 0.9,
+            ink(mode, *side),
+        );
+    } else if rules.is_between() {
+        text(
+            ctx,
+            "Nobody's round",
+            (cx, top - 40.0 * u),
+            28.0 * u,
+            size.x,
+            PAPER,
+        );
+    } else if rules.ready > 0 {
+        text(ctx, "Ready...", (cx, size.y * 0.5), 40.0 * u, size.x, PAPER);
+    } else if rules.is_paying() {
         let color = rules.owner.map_or(CYAN, |w| ink(mode, w));
         text(ctx, "Bonus!", (cx, top - 30.0 * u), 22.0 * u, size.x, color);
     }
@@ -161,7 +183,7 @@ fn scores(ctx: &mut dyn DrawCtx, session: &Session, size: Vec2, u: f32) {
     let has = |side: usize| match mode.is_teams() {
         true => (0..rules.lots.len()).any(|i| {
             let holder = session.sim.holder(i).map(|h| mode.side(h));
-            rules.lots[i].side != Some(side) && holder == Some(side)
+            rules.lots[i].side() != Some(side) && holder == Some(side)
         }),
         false => rules.owner == Some(side),
     };
@@ -186,12 +208,26 @@ fn scores(ctx: &mut dyn DrawCtx, session: &Session, size: Vec2, u: f32) {
         };
         let color = ink(mode, who);
         let owns = has(who);
+        // Out for now.
+        let faint = if mode.is_teams() || rules.is_in(who) {
+            1.0
+        } else {
+            0.35
+        };
         let fill = if owns { color.with_alpha(0.55) } else { SHADE };
-        plate(ctx, Vec2::new(x, top), one, 7.0 * u, fill, color);
+        let edge = color.with_alpha(faint);
+        plate(ctx, Vec2::new(x, top), one, 7.0 * u, fill, edge);
         let cx = x + one.x / 2.0;
         let most = one.x * 0.88;
         let score = rules.scores[who].to_string();
-        text(ctx, &score, (cx, top + 8.0 * u), 21.0 * u, most, PAPER);
+        text(
+            ctx,
+            &score,
+            (cx, top + 8.0 * u),
+            21.0 * u,
+            most,
+            PAPER.with_alpha(faint),
+        );
         let shade = if owns { PAPER } else { color };
         text(
             ctx,
@@ -199,7 +235,7 @@ fn scores(ctx: &mut dyn DrawCtx, session: &Session, size: Vec2, u: f32) {
             (cx, top + 30.0 * u),
             10.5 * u,
             most,
-            shade,
+            shade.with_alpha(faint),
         );
     }
 }
@@ -213,7 +249,7 @@ fn pointers(ctx: &mut dyn DrawCtx, session: &Session, size: Vec2, u: f32) {
         size - Vec2::new(26.0, if size.x > size.y { 78.0 } else { 124.0 }) * u,
     );
     for (i, lot) in session.sim.rules().lots.iter().enumerate() {
-        let Some(side) = lot.side else {
+        let Some(side) = lot.side() else {
             continue;
         };
         let at = seen.project_point3(session.thing_at(i).extend(0.0));

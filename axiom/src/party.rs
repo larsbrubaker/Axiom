@@ -7,6 +7,7 @@ use gfg_pad::{Heard, Host, State, SEATS};
 
 use crate::flight::HZ;
 use crate::heard::{tone, Tone};
+use crate::mode::Mode;
 use crate::run::{Action, Session};
 use crate::sim::{Command, Event};
 use crate::wire::{Face, Stage, ToGame, ToPad};
@@ -21,6 +22,8 @@ const GONE: f64 = 6.0;
 const STILL: f64 = 0.5;
 /// Seconds between faces when only the score has: it goes up every tick.
 const SCORING: f64 = 0.1;
+/// A blast this near a ship is felt in its phone, metres.
+const NEAR: f32 = 9.0;
 
 pub struct Party {
     host: Host,
@@ -164,7 +167,13 @@ fn felt_by(session: &Session, ship: usize, event: &Event) -> Option<Tone> {
         Event::Miss(who) | Event::Throw { who, .. } => who == ship,
         Event::Knock { at, .. } => at.distance(session.sim.ship(ship).at) < 0.05,
         Event::Taken(side) | Event::Home(side) => side == ours,
-        Event::Point { side, .. } if side != ours => return Some(Tone::Lost),
+        Event::Out { who, .. } => who == ship,
+        Event::Blast { at, .. } => at.distance(session.sim.ship(ship).at) < NEAR,
+        Event::Point { side, .. } if side != ours => {
+            // Where others score off each other all the time, it is not news.
+            let told = matches!(session.mode, Mode::Flag | Mode::Hoops);
+            return told.then_some(Tone::Lost);
+        }
         Event::Point { .. } | Event::Call(_) => true,
     };
     tone(event).filter(|_| theirs)
@@ -192,8 +201,10 @@ fn face(session: &Session, phone: usize) -> Face {
         ship: Some(ship),
         holds: hold.is_some(),
         winds: hold.is_some_and(|h| h.winding != 0.0),
-        bonus: rules.bonus && rules.owner == Some(ship),
-        alarm: rules.lots.iter().any(|l| l.side == Some(side) && !l.hung),
+        out: !rules.is_in(ship),
+        dead: rules.dead[ship] > 0,
+        bonus: rules.is_paying() && rules.owner == Some(ship),
+        alarm: rules.lots.iter().any(|l| l.side() == Some(side) && !l.hung),
         best: others.map(|i| rules.scores[i]).max().unwrap_or(0),
         ahead: rules.scores.iter().filter(|s| **s > score).count() as u8,
         score,

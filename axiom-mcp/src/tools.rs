@@ -73,7 +73,7 @@ pub fn all() -> Vec<ToolDescriptor> {
             "stage": {"type": "string", "description": "lobby, play (unless told) or over."},
             "ship": {"type": "integer", "description": "0 to 3; left out, it waits for one."},
             "game": game, "score": {"type": "integer"}, "best": {"type": "integer", "description": "The best of the others' scores."},
-            "alarm": {"type": "boolean"}, "holds": {"type": "boolean"}, "winds": {"type": "boolean"}, "bonus": {"type": "boolean"}
+            "alarm": {"type": "boolean"}, "out": {"type": "boolean"}, "dead": {"type": "boolean"}, "holds": {"type": "boolean"}, "winds": {"type": "boolean"}, "bonus": {"type": "boolean"}
         })),
     ]
 }

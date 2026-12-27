@@ -8,9 +8,11 @@ use glam::{Mat4, Quat, Vec2, Vec3};
 use crate::cavern::BACK;
 use crate::dock::SEAT;
 use crate::grapple::REACH;
+use crate::hazards::cold;
 use crate::mode::Mode;
 use crate::parts::{Parts, ShipParts};
-use crate::run::{Looks, Session};
+use crate::rules::{blast, ring, What};
+use crate::run::{Boom, Looks, Session, BOOM};
 
 pub const CYAN: u32 = 0x4FD8FF;
 const HOT: u32 = 0xFFB45A;
@@ -66,28 +68,37 @@ pub fn toy(session: &Session, set: &Parts, aspect: f32) -> Toy {
     }
     bases(session, set, &mut parts);
     let rules = session.sim.rules();
-    let balls = (0..session.sim.things()).map(|i| {
+    hazards(session, set, &mut parts);
+    let balls = (0..session.sim.things()).filter_map(|i| {
+        let what = rules.lots[i].what;
+        if rules.lots[i].gone > 0 || matches!(what, What::Bomb | What::BigBomb) {
+            return None;
+        }
+        let caged = what != What::Ball;
         let at = session.thing_at(i);
         let turn = Quat::from_rotation_z(session.sim.thing_turn(i).to_angle());
         let r = session.sim.kind(i).radius;
-        let whose = rules.lots[i].side;
-        if whose.is_some() {
-            // A core's light is inside its cage.
+        let whose = rules.lots[i].side();
+        if caged {
+            // Its light is inside its cage.
             let place = Mat4::from_rotation_translation(turn, at.extend(0.0));
             parts.push(Part::new(
                 set.cage,
                 place * Mat4::from_scale(Vec3::splat(r)),
             ));
         }
-        Ball {
+        Some(Ball {
             at: at.extend(0.0),
             turn: turn * Quat::from_rotation_x(0.6),
-            r: if whose.is_some() { r * 0.8 } else { r },
-            color: whose.or(rules.owner).map_or(Vec3::splat(0.85), color),
-            glow: if rules.bonus { 1.0 } else { 0.55 },
-            pattern: if whose.is_some() { 0.0 } else { 1.0 },
+            r: if caged { r * 0.8 } else { r },
+            color: match what {
+                What::Emp => cold(),
+                _ => (whose.or(rules.owner)).map_or(Vec3::splat(0.85), color),
+            },
+            glow: if rules.is_paying() { 1.0 } else { 0.55 },
+            pattern: if caged { 0.0 } else { 1.0 },
             ground: (Vec3::new(at.x, at.y, BACK), Vec3::Z),
-        }
+        })
     });
     let balls = balls.collect();
     Toy {
@@ -95,7 +106,7 @@ pub fn toy(session: &Session, set: &Parts, aspect: f32) -> Toy {
         sun_direction: Vec3::new(-0.55, 0.75, 0.95),
         sun: Vec3::new(1.15, 1.12, 1.10),
         sky: Vec3::new(0.50, 0.55, 0.68),
-        background: srgb(0x10141C),
+        background: srgb(0x010102),
         floor: BACK - 3.0,
         fade: (BACK - 1.0, BACK - 3.0),
         focus: camera.target,
@@ -135,23 +146,44 @@ pub fn lights(session: &Session) -> Lights {
         })
     };
     let rules = session.sim.rules();
-    let strong = if rules.bonus { 1.6 } else { 1.0 };
+    for b in &session.booms {
+        // First of all, so that it is among the lamps there are.
+        let left = 1.0 - b.age / BOOM;
+        let (reach, tint) = (blast(b.what).reach, boom_tint(b));
+        lamp(b.at.extend(0.8), reach * 4.0, tint * 34.0 * left * left);
+        let at = b.at.extend(0.4);
+        glow(at, at, reach * 2.6, tint * 1.3 * left * left);
+    }
+    let strong = if rules.is_paying() { 1.6 } else { 1.0 };
     for (i, lot) in rules.lots.iter().enumerate() {
+        if lot.gone > 0 {
+            continue;
+        }
         let ball = session.thing_at(i).extend(0.3);
-        let tint = lot.side.or(rules.owner).map_or(srgb(0xBFE6FF), color);
+        if lot.what.is_bomb() {
+            let (tint, bright) = primed(session, i);
+            glow(ball, ball, 1.7, tint * 0.34 * bright);
+            if lot.is_loose() {
+                lamp(ball, 5.0, tint * 6.0 * bright);
+            }
+            continue;
+        }
+        let tint = lot.side().or(rules.owner).map_or(srgb(0xBFE6FF), color);
         lamp(ball - Vec3::Z * 0.6, 7.0, tint * 7.0 * strong);
         glow(ball, ball, 1.5, tint * 0.42 * strong);
-        if let Some(side) = lot.side {
+        if let Some(side) = lot.side() {
             let bright = base_light(session, side);
             let home = lot.home.extend(-0.7);
             lamp(home, 6.0, tint * 3.0 * bright);
             glow(home, home, 3.4, tint * 0.10 * bright);
         }
     }
-    for who in 0..session.sim.ships().len() {
+    let there = (0..session.sim.ships().len()).filter(|i| rules.is_in(*i));
+    for who in there {
         let (at, looks, tint) = (session.ship_at(who), &session.looks[who], color(who));
         // Behind it, so that it lights the rock and not its own face.
-        lamp(at.extend(-0.9), 4.6, tint * 3.6);
+        let alive = if rules.dead[who] > 0 { 0.12 } else { 1.0 };
+        lamp(at.extend(-0.9), 4.6, tint * 3.6 * alive);
         glares.extend(flare(at.extend(0.0), 1.0, looks));
         if let Some(hold) = session.sim.ships()[who].hold {
             let hot = if hold.winding != 0.0 { 1.7 } else { 1.0 };
@@ -173,9 +205,24 @@ pub fn lights(session: &Session) -> Lights {
     if let Some(ring) = session.arena.ring {
         let tint = rules
             .owner
-            .filter(|_| rules.bonus)
+            .filter(|_| rules.is_paying())
             .map_or(srgb(CYAN), color);
         lamp(ring.extend(-0.5), 6.0, tint * 3.5 * strong);
+    }
+    if let Some(hoop) = session.arena.hoop {
+        let tint = rules.owner.map_or(cold(), color);
+        lamp(hoop.extend(0.6), 6.5, tint * 5.0);
+        let at = (hoop - Vec2::Y * 0.5).extend(0.2);
+        glow(at, at, 2.6, tint * 0.14);
+    }
+    if let Some((points, tint)) = circle(session) {
+        for (i, p) in points.iter().enumerate() {
+            let next = points[(i + 1) % points.len()];
+            glow(p.extend(0.1), next.extend(0.1), 0.55, tint * 0.34);
+            if i % 8 == 0 {
+                lamp(p.extend(-0.4), 5.5, tint * 4.0);
+            }
+        }
     }
     for s in session.sparks.iter() {
         let left = 1.0 - s.age / s.life;
@@ -234,11 +281,18 @@ pub fn flare(at: Vec3, size: f32, looks: &Looks) -> Vec<Glow> {
 }
 
 fn ship(session: &Session, set: &Parts, who: usize, parts: &mut Vec<Part>) {
+    let rules = session.sim.rules();
+    if !rules.is_in(who) {
+        return;
+    }
     let (at, looks) = (session.ship_at(who).extend(0.0), &session.looks[who]);
     let tint = color(session.mode, who);
     let flicker = 1.0 + 0.16 * (session.sim.tick() as f32 * 1.9 + who as f32).sin();
     let place = Mat4::from_translation(at);
-    hull(&set.ship, place, looks, tint, flicker, parts);
+    // Its lights stutter while its engine is dead.
+    let dead = rules.dead[who];
+    let lit = if dead > 0 && dead % 23 > 3 { 0.08 } else { 1.0 };
+    hull(&set.ship, place, looks, tint * lit, flicker, parts);
     let hold = session.sim.ships()[who].hold;
     if let Some(hold) = hold {
         let to = session.thing_at(hold.thing);
@@ -292,9 +346,9 @@ fn base_light(session: &Session, side: usize) -> f32 {
     let (rules, mode) = (session.sim.rules(), session.mode);
     let coming = (0..rules.lots.len()).any(|i| {
         let by = session.sim.holder(i).map(|h| mode.side(h));
-        rules.lots[i].side != Some(side) && by == Some(side)
+        rules.lots[i].side() != Some(side) && by == Some(side)
     });
-    let home = rules.lots.iter().any(|l| l.side == Some(side) && l.hung);
+    let home = rules.lots.iter().any(|l| l.side() == Some(side) && l.hung);
     let beat = (session.sim.tick() as f32 * 0.12).sin();
     match (home, coming) {
         (true, true) => 1.6 + 0.5 * beat,
@@ -307,7 +361,7 @@ fn base_light(session: &Session, side: usize) -> f32 {
 /// Where each side's core hangs.
 fn bases(session: &Session, set: &Parts, parts: &mut Vec<Part>) {
     for lot in &session.sim.rules().lots {
-        let Some(side) = lot.side else {
+        let Some(side) = lot.side() else {
             continue;
         };
         let place = Mat4::from_translation(lot.home.extend(0.0));
@@ -318,6 +372,107 @@ fn bases(session: &Session, set: &Parts, parts: &mut Vec<Part>) {
             color(session.mode, side),
             0.2 + bright,
         ));
+    }
+}
+
+/// Whose colour a bomb shines, and how bright: nobody's, slowly, until somebody primes it, and
+/// quicker and quicker as its fuse runs out.
+fn primed(session: &Session, i: usize) -> (Vec3, f32) {
+    let lot = &session.sim.rules().lots[i];
+    let tint = match (lot.what, lot.last) {
+        (What::Emp, _) => cold(),
+        (_, Some(who)) => color(session.mode, who),
+        (What::BigBomb, None) => srgb(0xFF6A3A),
+        (_, None) => srgb(0xFFE0B0),
+    };
+    let held = session.sim.holder(i).is_some();
+    let quick = if lot.is_loose() && !held { 0.9 } else { 0.07 };
+    let beat = (session.sim.tick() as f32 * quick + i as f32).sin();
+    (tint, 1.0 + 0.4 * beat)
+}
+
+fn boom_tint(b: &Boom) -> Vec3 {
+    match b.what {
+        What::Emp => cold(),
+        _ => srgb(HOT),
+    }
+}
+
+/// The ring nobody may touch, as points round it, and its colour now; none in other games.
+fn circle(session: &Session) -> Option<(Vec<Vec2>, Vec3)> {
+    const BITS: usize = 48;
+    let middle = session.arena.circle?;
+    let rules = session.sim.rules();
+    let closing = (rules.round as f32 / 60.0 * 5.0).sin() * 0.15;
+    let r = ring(rules.round);
+    let point = |i: usize| {
+        let a = i as f32 / BITS as f32 * std::f32::consts::TAU;
+        middle + Vec2::from_angle(a) * r
+    };
+    Some((
+        (0..BITS).map(point).collect(),
+        srgb(0xFF5A2E) * (1.0 + closing),
+    ))
+}
+
+/// The hoop, the ring, bombs, and what is left of ones that went off.
+fn hazards(session: &Session, set: &Parts, parts: &mut Vec<Part>) {
+    let rules = session.sim.rules();
+    if let Some(hoop) = session.arena.hoop {
+        let place = Mat4::from_translation(hoop.extend(0.0));
+        let tint = rules.owner.map_or(cold(), |w| color(session.mode, w));
+        parts.push(Part::new(set.net, place));
+        parts.push(shining(Part::new(set.net_lights, place), tint, 1.3));
+    }
+    if let Some((points, tint)) = circle(session) {
+        for (i, p) in points.iter().enumerate() {
+            let next = points[(i + 1) % points.len()];
+            let bar = between(set, p.extend(0.0), next.extend(0.0), 0.05);
+            parts.push(shining(bar, tint, 2.2));
+        }
+    }
+    for (i, lot) in rules.lots.iter().enumerate() {
+        if !lot.what.is_bomb() {
+            continue;
+        }
+        let r = session.sim.kind(i).radius;
+        let size = Mat4::from_scale(Vec3::splat(r));
+        let home = Mat4::from_translation(lot.home.extend(0.0));
+        parts.push(Part::new(set.clamp, home * size));
+        if lot.gone > 0 || lot.what == What::Emp {
+            continue;
+        }
+        let turn = Quat::from_rotation_z(session.sim.thing_turn(i).to_angle());
+        let place = Mat4::from_rotation_translation(turn, session.thing_at(i).extend(0.0)) * size;
+        let (tint, bright) = primed(session, i);
+        parts.push(Part::new(set.bomb, place));
+        parts.push(shining(
+            Part::new(set.bomb_lights, place),
+            tint,
+            1.4 * bright,
+        ));
+    }
+    for b in &session.booms {
+        let t = b.age / BOOM;
+        let (reach, tint) = (blast(b.what).reach, boom_tint(b));
+        let facing = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
+        for (late, thick) in [(0.0, 1.0), (0.12, 0.6)] {
+            let t = ((t - late) / (1.0 - late)).max(0.0);
+            // Out fast, then slower, to as far as it does harm.
+            let r = reach * (1.0 - (1.0 - t).powi(3));
+            let size = Vec3::new(r, r * thick * (1.0 - t), r);
+            let place = Mat4::from_scale_rotation_translation(size, facing, b.at.extend(0.1));
+            parts.push(shining(Part::new(set.hoop, place), tint, 3.0 * (1.0 - t)));
+        }
+        if t < 0.35 {
+            let r = reach * 0.42 * (1.0 - t / 0.35);
+            let place = Mat4::from_translation(b.at.extend(0.0)) * Mat4::from_scale(Vec3::splat(r));
+            parts.push(shining(
+                Part::new(set.dot, place),
+                Vec3::ONE.lerp(tint, 0.4),
+                3.0,
+            ));
+        }
     }
 }
 
@@ -335,7 +490,7 @@ fn hoops(session: &Session, set: &Parts, parts: &mut Vec<Part>) {
     if low >= high {
         return;
     }
-    let bonus = session.sim.rules().bonus;
+    let bonus = session.sim.rules().is_paying();
     let time = session.sim.tick() as f32 / 60.0;
     let tint = match session.sim.rules().owner {
         Some(who) if bonus => color(session.mode, who),
