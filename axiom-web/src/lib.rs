@@ -14,8 +14,9 @@ mod browser {
 
     use agg_gui::App;
     use agg_gui_web_shell::{
-        start, Frame, RedrawPolicy, WebShellConfig, WebShellError, WebShellHost,
+        start, Frame, RedrawPolicy, WebShellConfig, WebShellControl, WebShellError, WebShellHost,
     };
+    use agg_gui_web_shell::{LocalStorageSettings, SettingsAutoSave};
     use axiom::controller::Controller;
     use axiom::heard::Tone;
     use axiom::view::{ArenaView, Shared, State};
@@ -26,12 +27,15 @@ mod browser {
 
     /// The canvas in `web/index.html`.
     const CANVAS_ID: &str = "game";
+    /// Where the browser keeps the best times.
+    const BEST: &str = "axiom.best";
 
     struct Host {
         state: Shared,
         /// None until a tap allows sound.
         voice: Rc<RefCell<Option<Voice>>>,
         last: Option<Instant>,
+        best: SettingsAutoSave<LocalStorageSettings>,
     }
 
     impl WebShellHost for Host {
@@ -53,6 +57,17 @@ mod browser {
             if let Some(voice) = self.voice.borrow().as_ref() {
                 voice.play(&heard);
             }
+        }
+
+        fn on_idle(&mut self, _app: &mut App, control: &mut WebShellControl<'_>) {
+            let state = self.state.borrow();
+            let kept = || state.session.kept();
+            self.best.tick(control.pointer_idle(), kept);
+        }
+
+        fn on_page_hide(&mut self, _app: &mut App) {
+            let state = self.state.borrow();
+            self.best.flush(|| state.session.kept());
         }
     }
 
@@ -101,10 +116,15 @@ mod browser {
         start(config, move |_init| {
             let mut app = App::new(Box::new(ArenaView::new(state.clone())));
             app.focus_first();
+            let (best, kept) = SettingsAutoSave::new(LocalStorageSettings::new(BEST));
+            if let Some(kept) = kept {
+                state.borrow_mut().session.remember(&kept);
+            }
             let host = Host {
                 state,
                 voice,
                 last: None,
+                best,
             };
             Ok::<_, WebShellError>((app, host))
         })

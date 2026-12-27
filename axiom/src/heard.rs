@@ -28,6 +28,10 @@ pub enum Tone {
     /// Something went off, how big, 0 to 1; a ship is out.
     Blast(f32),
     Out,
+    /// What lives in the mine wakes, hits a ship, is hit.
+    Growl,
+    Lash,
+    Yelp,
     /// The game begins.
     Go,
     /// The last stretch; one of the last seconds; the end.
@@ -74,6 +78,9 @@ pub fn tone(event: &Event) -> Option<Tone> {
         Event::Out { .. } => Tone::Out,
         Event::Broke { .. } => Tone::Lost,
         Event::Burst(_) => Tone::Blast(0.7),
+        Event::Woke(_) => Tone::Growl,
+        Event::Lashed { .. } => Tone::Lash,
+        Event::Dazed(_) => Tone::Yelp,
         Event::Call(Call::Bell) => Tone::Bell,
         Event::Call(Call::Beep) => Tone::Beep,
         Event::Call(Call::Over) => Tone::Over,

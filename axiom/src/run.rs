@@ -13,8 +13,10 @@ use crate::arena::Arena;
 use crate::bot::Bots;
 pub use crate::crew::Setup;
 use crate::crew::{Crew, Pilot, SHIPS};
+use crate::den::Den;
 use crate::flight::{DT, RADIUS};
 use crate::hands::{Finger, Hands};
+use crate::mission::Job;
 use crate::mode::Mode;
 use crate::rules::{blast, What};
 use crate::sim::{Command, Event, Saved, Sim};
@@ -122,6 +124,8 @@ pub struct Session {
     pub looks: Vec<Looks>,
     pub sparks: Vec<Spark>,
     pub booms: Vec<Boom>,
+    /// The arms of what lives here.
+    pub(crate) den: Den,
     /// What was last scored, in whose colour, and seconds since.
     pub said: Option<(String, usize, f32)>,
     /// The fewest ticks each mission has been done in, by its game's number.
@@ -152,6 +156,7 @@ impl Session {
         let sim = Sim::new(&arena, mode, setup.ships());
         let mut crew = Crew::default();
         crew.board(setup);
+        let den = Den::new(&sim);
         let mut session = Session {
             mode,
             arena,
@@ -165,6 +170,7 @@ impl Session {
             looks: Vec::new(),
             sparks: Vec::new(),
             booms: Vec::new(),
+            den,
             said: None,
             best: BTreeMap::new(),
             age: 0.0,
@@ -191,6 +197,7 @@ impl Session {
             .collect();
         self.sparks.clear();
         self.booms.clear();
+        self.den = Den::new(&self.sim);
         self.said = None;
         self.view = None;
         self.age = 0.0;
@@ -369,6 +376,24 @@ impl Session {
         events
     }
 
+    /// The best times as text, to be kept: `mission:ticks`, with spaces between.
+    pub fn kept(&self) -> String {
+        let all = self.best.iter();
+        let all: Vec<_> = all.map(|(mode, took)| format!("{mode}:{took}")).collect();
+        all.join(" ")
+    }
+
+    /// Takes back what `kept` gave. Whatever makes no sense is left out.
+    pub fn remember(&mut self, kept: &str) {
+        let best = kept.split_whitespace().filter_map(|word| {
+            let (mode, took) = word.split_once(':')?;
+            let (mode, took): (u8, u32) = (mode.parse().ok()?, took.parse().ok()?);
+            Mode::of(mode)?.mission()?;
+            (took > 0).then_some((mode, took))
+        });
+        self.best.extend(best);
+    }
+
     fn show(&mut self, event: &Event) {
         match *event {
             Event::Knock { at, hard } => {
@@ -438,6 +463,23 @@ impl Session {
                 for up in [-2.0, -1.0, 0.0, 1.0, 2.0] {
                     self.burst(gate + Vec2::Y * up, 14, 8.0, None);
                 }
+            }
+            Event::Woke(at) => {
+                self.burst(at, 12, 3.0, None);
+                self.said = Some(("Something stirs...".into(), 1, 0.0));
+            }
+            Event::Lashed { who } => {
+                let at = self.at_now(who);
+                self.den.strike(&self.sim, at);
+                self.burst(at, 30, 7.0, Some(who));
+            }
+            Event::Dazed(at) => {
+                self.burst(at, 34, 7.0, None);
+                let words = match self.mode.mission().map(|m| m.job) {
+                    Some(Job::Hunt) => "Hit!",
+                    _ => "That stopped it",
+                };
+                self.said = Some((words.into(), 0, 0.0));
             }
             Event::Taken(_) | Event::Call(_) => {}
         }
@@ -517,6 +559,7 @@ impl Session {
             let lean = (-self.sim.ship(i).v.x * 0.045).clamp(-0.6, 0.6);
             looks.follow(push, lean, dt);
         }
+        self.den.follow(&self.sim, dt);
         for s in &mut self.sparks {
             s.age += dt;
             s.v.y -= 6.0 * dt;
@@ -654,6 +697,17 @@ mod tests {
         assert_eq!(s.stage(), Stage::Lobby);
         s.act(Action::Play(Mode::KeepAway));
         assert_eq!((s.sim.things(), s.sim.rules().scores.len()), (1, 4));
+    }
+
+    #[test]
+    fn best_times_are_kept_and_nonsense_is_not() {
+        let (mut s, mut again) = (Session::default(), Session::default());
+        s.best = BTreeMap::from([(16, 2700), (27, 1800)]);
+        again.remember(&s.kept());
+        assert_eq!(again.best, s.best);
+        again.remember("16 x:3 17:-4 18:0 0:50 200:9 19:77");
+        assert_eq!(again.best.len(), 3);
+        assert_eq!(again.best.get(&19), Some(&77));
     }
 
     #[test]

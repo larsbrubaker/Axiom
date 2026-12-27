@@ -6,9 +6,10 @@ use agg_gui::Color;
 use gfg_drive::Steer;
 use glam::Vec2;
 
+use crate::brief::metal;
 use crate::crew::Pilot;
 use crate::hud::{plate, text, unit, Button, CYAN, INK, PAPER, SHADE};
-use crate::mission::MISSIONS;
+use crate::mission::{Mission, MISSIONS};
 use crate::mode::Mode;
 use crate::party::Party;
 use crate::run::{Action, Session};
@@ -46,20 +47,44 @@ fn scale(size: Vec2) -> f32 {
     unit(size) * if size.x > size.y { 0.84 } else { 1.0 }
 }
 
+/// How the rows are spaced, and how big the name over them is.
+struct Rows {
+    lead: f32,
+    high: f32,
+    gap: f32,
+    name: f32,
+}
+
+/// A wide screen has less height, and the missions are a row more: closer together there.
+fn spacing(session: &Session, size: Vec2, u: f32) -> Rows {
+    let (lead, high, gap, name) = match session.mode.mission() {
+        Some(_) if size.x > size.y => (22.0, 34.0, 8.0, 32.0),
+        _ => (26.0, 40.0, 12.0, 46.0),
+    };
+    Rows {
+        lead: lead * u,
+        high: high * u,
+        gap: gap * u,
+        name: name * u,
+    }
+}
+
 /// Where the words go: their middle, how wide they may be, and the code's square if there is one.
 struct Places {
     cx: f32,
     wide: f32,
     foot: f32,
+    /// How far up they may go.
+    top: f32,
     code: Option<(Vec2, f32)>,
 }
 
-fn places(size: Vec2, room: Room) -> Places {
-    let u = scale(size);
+fn places(size: Vec2, room: Room, u: f32) -> Places {
     let whole = Places {
         cx: size.x / 2.0,
         wide: size.x * 0.92,
         foot: size.y * NAMED + 8.0 * u,
+        top: size.y - 4.0 * u,
         code: None,
     };
     if room.party.is_none() {
@@ -81,6 +106,8 @@ fn places(size: Vec2, room: Room) -> Places {
         let at = Vec2::new((size.x - side) / 2.0, size.y - edge * 0.8 - side);
         Places {
             foot: whole.foot - 24.0 * u,
+            // Clear of the words under the code.
+            top: at.y - 26.0 * u,
             code: Some((at, side)),
             ..whole
         }
@@ -88,10 +115,34 @@ fn places(size: Vec2, room: Room) -> Places {
 }
 
 pub fn buttons(session: &Session, size: Vec2, room: Room) -> Vec<Button<Action>> {
+    layout(session, size, room).0
+}
+
+/// Where the line on how to play goes, and the name over it, above these buttons.
+fn heading(all: &[Button<Action>], p: &Places, r: &Rows, u: f32) -> (f32, f32) {
+    let above = all.iter().map(|b| b.at.y + b.size.y).fold(p.foot, f32::max);
+    let y = above + r.gap + 6.0 * u;
+    (y, y + r.name * 0.56)
+}
+
+/// The buttons, and how big everything is: as big as fits, whatever the screen's shape.
+fn layout(session: &Session, size: Vec2, room: Room) -> (Vec<Button<Action>>, f32) {
+    let mut u = scale(size);
+    loop {
+        let all = buttons_at(session, size, room, u);
+        let (p, r) = (places(size, room, u), spacing(session, size, u));
+        let (_, name) = heading(&all, &p, &r, u);
+        if name + r.name * 0.74 <= p.top || u < 0.3 {
+            return (all, u);
+        }
+        u *= 0.96;
+    }
+}
+
+fn buttons_at(session: &Session, size: Vec2, room: Room, u: f32) -> Vec<Button<Action>> {
     if session.given.is_some() {
         return Vec::new();
     }
-    let u = scale(size);
     let setup = session.setup;
     let several = if setup.bots == 1 { "" } else { "s" };
     let rivals = (
@@ -103,12 +154,8 @@ pub fn buttons(session: &Session, size: Vec2, room: Room) -> Vec<Button<Action>>
     let last = Pilot::Here(setup.people.max(1) - 1);
     let pilots = session.crew.pilots.iter();
     let change = match pilots.clone().position(|p| *p == last) {
-        _ if session.mode.mission().is_some() => {
-            let all = MISSIONS.len();
-            let at = Mode::all().position(|m| m == session.mode).unwrap_or(0) - Mode::GAMES.len();
-            let next = Mode::Mine(((at + 1) % all) as u8);
-            Some((Action::Play(next), format!("Mission {}", at + 1), false))
-        }
+        // Which mission is a grid of its own.
+        _ if session.mode.mission().is_some() => None,
         _ if !session.mode.is_teams() => Some(rivals),
         Some(ship) => {
             let words = match setup.people {
@@ -146,7 +193,7 @@ pub fn buttons(session: &Session, size: Vec2, room: Room) -> Vec<Button<Action>>
         true => vec![first, change.into_iter().collect()],
         false => vec![first.into_iter().chain(change).collect::<Vec<_>>()],
     };
-    let p = places(size, room);
+    let p = places(size, room, u);
     // On one row if they can be read on it.
     let across = if p.wide > modes.len() as f32 * 92.0 * u {
         modes.len()
@@ -154,13 +201,15 @@ pub fn buttons(session: &Session, size: Vec2, room: Room) -> Vec<Button<Action>>
         3
     };
     rows.extend(modes.chunks(across).rev().map(<[_]>::to_vec));
-    let gap = 12.0 * u;
+    let Rows {
+        lead, high, gap, ..
+    } = spacing(session, size, u);
     let mut out = Vec::new();
     for (row, all) in rows.into_iter().enumerate() {
         let n = all.len() as f32;
-        let one = Vec2::new((132.0 * u).min((p.wide + gap) / n - gap), 40.0 * u);
+        let one = Vec2::new((132.0 * u).min((p.wide + gap) / n - gap), high);
         let left = p.cx - (n * (one.x + gap) - gap) / 2.0;
-        let y = p.foot + 26.0 * u + row as f32 * (one.y + gap);
+        let y = p.foot + lead + row as f32 * (one.y + gap);
         for (i, (action, words, lit)) in all.into_iter().enumerate() {
             out.push(Button {
                 at: Vec2::new(left + i as f32 * (one.x + gap), y),
@@ -168,23 +217,66 @@ pub fn buttons(session: &Session, size: Vec2, room: Room) -> Vec<Button<Action>>
                 action,
                 words,
                 lit,
+                edge: None,
             });
         }
+    }
+    if session.mode.mission().is_some() {
+        let above = out.iter().map(|b| b.at.y + b.size.y).fold(p.foot, f32::max);
+        out.extend(missions(
+            session,
+            (p.cx, above + gap),
+            p.wide,
+            (u, high.min(38.0 * u)),
+        ));
     }
     out
 }
 
+/// Every mission by its number, edged with the medal it has been done for: any can be picked.
+/// `foot` is the middle of the lowest row's foot.
+fn missions(
+    session: &Session,
+    foot: (f32, f32),
+    wide: f32,
+    (u, high): (f32, f32),
+) -> Vec<Button<Action>> {
+    let gap = 8.0 * u;
+    let all = MISSIONS.len();
+    let across = if wide > all as f32 * 48.0 * u {
+        all
+    } else {
+        all / 2
+    };
+    let rows = all.div_ceil(across);
+    let one = Vec2::new(((wide + gap) / across as f32 - gap).min(54.0 * u), high);
+    let left = foot.0 - (across as f32 * (one.x + gap) - gap) / 2.0;
+    let button = |(i, mission): (usize, &Mission)| {
+        let mode = Mode::Mine(i as u8);
+        let (row, column) = (rows - 1 - i / across, i % across);
+        let best = session.best.get(&mode.number());
+        Button {
+            at: Vec2::new(
+                left + column as f32 * (one.x + gap),
+                foot.1 + row as f32 * (one.y + gap),
+            ),
+            size: one,
+            action: Action::Play(mode),
+            words: (i + 1).to_string(),
+            lit: mode == session.mode,
+            edge: best.map(|took| metal(mission.medal(*took))),
+        }
+    };
+    MISSIONS.iter().enumerate().map(button).collect()
+}
+
 pub fn draw(ctx: &mut dyn DrawCtx, session: &Session, size: Vec2, room: Room) {
-    let u = scale(size);
-    let p = places(size, room);
-    let above = (buttons(session, size, room).iter())
-        .map(|b| b.at.y + b.size.y)
-        .fold(p.foot, f32::max);
-    let y = above + 18.0 * u;
+    let (all, u) = layout(session, size, room);
+    let (p, r) = (places(size, room, u), spacing(session, size, u));
+    let (y, title) = heading(&all, &p, &r, u);
     text(ctx, session.mode.how(), (p.cx, y), 16.0 * u, p.wide, PAPER);
-    let title = y + 26.0 * u;
     let name = session.mode.title();
-    text(ctx, name, (p.cx, title), 46.0 * u, p.wide, CYAN);
+    text(ctx, name, (p.cx, title), r.name, p.wide, CYAN);
     let phones = session.crew.phones.len();
     let hint = match (session.waiting, room.touch, session.setup.people) {
         (true, ..) if phones == 1 => "1 phone in. Its engine is lit: press Start.".to_string(),
@@ -266,5 +358,51 @@ pub fn thumbs(ctx: &mut dyn DrawCtx, session: &Session, size: Vec2, touch: bool)
         let on = if hands.pressed() { 0.6 } else { 0.25 };
         round(at, r, CYAN.with_alpha(0.16));
         round(at, r * 0.78, CYAN.with_alpha(on));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn everything_fits_a_screen_of_any_shape() {
+        // Nobody answers there: the code is drawn the same.
+        let party = Party::open("http://127.0.0.1:9", "/play/axiom/").expect("a room");
+        for mode in Mode::all() {
+            let mut session = Session::default();
+            session.act(Action::Play(mode));
+            for (x, y) in [
+                (390.0, 844.0),
+                (844.0, 390.0),
+                (975.0, 1127.0),
+                (1000.0, 1000.0),
+                (1000.0, 562.0),
+                (2560.0, 1080.0),
+            ] {
+                let size = Vec2::new(x, y);
+                for party in [None, Some(&party)] {
+                    let touch = party.is_none();
+                    let room = Room { touch, party };
+                    let (all, u) = layout(&session, size, room);
+                    assert!(u > 0.4, "{mode:?} at {size} is tiny: {u}");
+                    let p = places(size, room, u);
+                    for (i, b) in all.iter().enumerate() {
+                        let end = b.at + b.size;
+                        assert!(
+                            b.at.x >= 0.0 && end.x <= x && end.y < p.top,
+                            "{mode:?} {size}"
+                        );
+                        let over = |o: &Button<Action>| {
+                            b.at.cmplt(o.at + o.size).all() && o.at.cmplt(end).all()
+                        };
+                        assert!(
+                            !all[i + 1..].iter().any(over),
+                            "{mode:?} {size}: two overlap"
+                        );
+                    }
+                }
+            }
+        }
     }
 }

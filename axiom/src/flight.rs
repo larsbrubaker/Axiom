@@ -65,7 +65,7 @@ fn turn_wheel(wheel: &mut Vec2, push: Vec2, v: Vec2) -> Vec2 {
 }
 
 /// `from` turned toward `to` by no more than a tick's turn.
-fn turned(from: Vec2, to: Vec2) -> Vec2 {
+pub(crate) fn turned(from: Vec2, to: Vec2) -> Vec2 {
     let near = from.dot(to);
     if !(FLIP..TURN.x).contains(&near) {
         return to;

@@ -4,6 +4,7 @@
 use gfg_scene::Camera;
 use glam::{Vec2, Vec3};
 
+use crate::den;
 use crate::grapple::Moving;
 use crate::mode::Mode;
 use crate::rules::{ring, What};
@@ -69,6 +70,7 @@ impl Session {
         let loose = lots
             // An ember is news before it falls.
             .filter(|(_, l)| l.is_loose() || (l.what == What::Ember && l.gone == 0))
+            .filter(|(i, _)| den::is_news(self, *i))
             .map(|(i, _)| self.sim.thing(i));
         let fixed = self.arena.hoop.map(|at| Moving { at, v: Vec2::ZERO });
         let mut all = (people.map(|i| self.sim.ship(i)))

@@ -9,7 +9,7 @@ use crate::mode::Mode;
 use crate::sim::Command;
 
 /// Goes up whenever a message changes its meaning.
-pub const VERSION: u8 = 4;
+pub const VERSION: u8 = 5;
 
 /// A phone to the game.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -136,6 +136,9 @@ impl ToPad {
                     Tone::Lost => (13, 0.0),
                     Tone::Blast(big) => (14, big),
                     Tone::Out => (15, 0.0),
+                    Tone::Growl => (16, 0.0),
+                    Tone::Lash => (17, 0.0),
+                    Tone::Yelp => (18, 0.0),
                 };
                 vec![1, kind, (how.clamp(0.0, 1.0) * 255.0) as u8]
             }
@@ -189,6 +192,9 @@ impl ToPad {
                     13 => Tone::Lost,
                     14 => Tone::Blast(how),
                     15 => Tone::Out,
+                    16 => Tone::Growl,
+                    17 => Tone::Lash,
+                    18 => Tone::Yelp,
                     _ => return None,
                 }))
             }
@@ -261,7 +267,7 @@ mod tests {
         assert!(!ToPad::is_foreign(&bytes) && bytes.len() <= gfg_pad::frame::MOST_TO_PAD);
         bytes[1] = VERSION + 1;
         assert!(ToPad::read(&bytes).is_none() && ToPad::is_foreign(&bytes));
-        for tone in [Tone::Knock(1.0), Tone::Throw(0.0), Tone::Steal, Tone::Out] {
+        for tone in [Tone::Knock(1.0), Tone::Throw(0.0), Tone::Steal, Tone::Yelp] {
             let felt = ToPad::Felt(tone);
             assert_eq!(ToPad::read(&felt.bytes()), Some(felt));
         }

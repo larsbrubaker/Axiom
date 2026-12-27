@@ -3,6 +3,8 @@
 //! clock, no `std` trigonometry, nothing random. Everything only seen or heard is made from what
 //! this says, in `Event`s and by looking.
 
+mod beasts;
+
 use box2d_rust::body::{
     body_get_angular_velocity, body_get_linear_velocity, body_get_position, body_get_rotation,
     body_set_angular_velocity, body_set_linear_velocity, body_set_transform, create_body,
@@ -20,13 +22,15 @@ use box2d_rust::BodyId;
 use glam::Vec2;
 
 use crate::arena::{Arena, Fixture};
+use crate::boctopus::Boctopus;
 use crate::flight::{self, fly, DT};
 use crate::grapple::{
-    best, swirl, Aimed, Kind, Moving, Pair, BIG_BOMB, BOMB, CORE, CRYSTAL, EMBER, KEEP_AWAY_BALL,
-    RAM, SAMPLES, SHIP,
+    best, swirl, Aimed, Kind, Moving, Pair, BIG_BOMB, BOCTOPUS, BOMB, CELL, CORE, CRYSTAL, EMBER,
+    HEART, KEEP_AWAY_BALL, RAM, SAMPLES, SHIP,
 };
 use crate::mode::Mode;
 use crate::rules::{blast, Call, Field, Rules, Seen, What, GATE};
+use crate::walls::Walls;
 
 /// The physics' own steps in a tick.
 const SUBSTEPS: i32 = 4;
@@ -120,6 +124,12 @@ pub enum Event {
     },
     /// A gate has given way.
     Burst(usize),
+    /// A Boctopus has woken; it has hit a ship; it has taken a blow.
+    Woke(Vec2),
+    Lashed {
+        who: usize,
+    },
+    Dazed(Vec2),
     Call(Call),
 }
 
@@ -166,6 +176,7 @@ struct Now {
     tick: u32,
     ships: Vec<Ship>,
     rules: Rules,
+    beasts: Vec<Boctopus>,
 }
 
 /// A tick to go back to.
@@ -184,6 +195,7 @@ pub struct Sim {
     now: Now,
     starts: Vec<Vec2>,
     field: Field,
+    walls: Walls,
     /// Whether ships begin on pads; if not they hang where they start until somebody pushes.
     pads: bool,
     pub events: Vec<Event>,
@@ -224,11 +236,14 @@ fn kind_of(what: What) -> Kind {
     match what {
         What::Ball => KEEP_AWAY_BALL,
         What::Core(_) => CORE,
-        What::Bomb | What::Emp => BOMB,
+        What::Bomb | What::Emp | What::Charge => BOMB,
         What::BigBomb => BIG_BOMB,
         What::Crystal => CRYSTAL,
         What::Ram => RAM,
         What::Ember => EMBER,
+        What::Cell => CELL,
+        What::Heart => HEART,
+        What::Boctopus => BOCTOPUS,
     }
 }
 
@@ -291,8 +306,11 @@ impl Sim {
             next: 0,
             button: false,
         };
+        let alive = |i: &usize| lots[*i].what == What::Boctopus;
+        let beasts = (0..lots.len()).filter(alive).map(Boctopus::new).collect();
         let mut rules = Rules::new(mode, players, lots);
         rules.gates = vec![GATE; gates.len()];
+        rules.lit = vec![false; arena.sockets.len() + arena.beacons.len()];
         Sim {
             world,
             bodies,
@@ -302,9 +320,11 @@ impl Sim {
                 tick: 0,
                 ships: vec![ship; players],
                 rules,
+                beasts,
             },
             starts,
             field: arena.field(),
+            walls: Walls::new(arena),
             pads: !arena.pads.is_empty(),
             events: Vec::new(),
         }
@@ -320,6 +340,14 @@ impl Sim {
 
     pub fn ships(&self) -> &[Ship] {
         &self.now.ships
+    }
+
+    pub fn beasts(&self) -> &[Boctopus] {
+        &self.now.beasts
+    }
+
+    pub fn walls(&self) -> &Walls {
+        &self.walls
     }
 
     fn body(&self, i: usize) -> Moving {
@@ -414,6 +442,7 @@ impl Sim {
                 change[ships + i] *= FLOATS;
             }
         }
+        self.rouse(&before, &mut change);
         for (i, body) in self.bodies.iter().enumerate() {
             let turning = body_get_angular_velocity(&self.world, *body) * flight::SPIN_KEPT;
             body_set_angular_velocity(&mut self.world, *body, turning);
@@ -459,6 +488,7 @@ impl Sim {
                 _ => {}
             }
         }
+        self.feel(&things, &holders, knocks, from);
         self.settle_ships(&out);
         // What the rules sent home goes there at once, off any beam.
         for (i, thing) in things.iter().enumerate() {
@@ -702,6 +732,7 @@ impl Sim {
             .chain(&rules.slips)
             .chain(&rules.gates)
             .chain([&rules.lost, &rules.took])
+            .chain(rules.lots.iter().map(|l| &l.fuse))
             .for_each(|n| eat(*n));
         eat(rules.rounds);
         eat(rules.round);
@@ -711,6 +742,12 @@ impl Sim {
             for n in [m.at.x, m.at.y, m.v.x, m.v.y] {
                 eat(n.to_bits());
             }
+        }
+        rules.lit.iter().for_each(|on| eat(u32::from(*on)));
+        for b in &self.now.beasts {
+            eat(b.limp << 8 | b.rearing << 1 | u32::from(b.awake));
+            eat(b.hurt);
+            eat(b.facing.x.to_bits());
         }
         for s in &self.now.ships {
             eat(s.wheel.x.to_bits());

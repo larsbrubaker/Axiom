@@ -108,6 +108,33 @@ pub const EMBER: Kind = Kind {
     ..KEEP_AWAY_BALL
 };
 
+/// Power for a dead lamp.
+pub const CELL: Kind = Kind {
+    radius: 0.44,
+    mass: 0.55,
+    bounce: 0.25,
+    ..KEEP_AWAY_BALL
+};
+
+/// The mine's heart: heavier than a ship, so that it is flown as much by it as with it.
+pub const HEART: Kind = Kind {
+    radius: 0.74,
+    mass: 1.35,
+    bounce: 0.15,
+    wind_to: 7.0,
+    kick: 0.2,
+    ..KEEP_AWAY_BALL
+};
+
+pub const BOCTOPUS: Kind = Kind {
+    radius: 0.56,
+    mass: 0.60,
+    bounce: 0.3,
+    wind_to: 10.5,
+    kick: 0.5,
+    ..KEEP_AWAY_BALL
+};
+
 /// A ship on another's beam. Two of a weight swing round each other.
 pub const SHIP: Kind = Kind {
     radius: crate::flight::RADIUS,

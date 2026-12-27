@@ -15,7 +15,7 @@ use crate::grapple::REACH;
 use crate::mission::Job;
 use crate::mode::Mode;
 use crate::nav::{Nav, Way};
-use crate::rules::{blast, ring};
+use crate::rules::{blast, ring, What};
 use crate::sim::{Command, Sim};
 
 /// The most it leans on the stick, so a person can beat it.
@@ -60,6 +60,8 @@ pub struct Bots {
     zone: Vec<Vec2>,
     via: Option<Vec2>,
     drop: Option<Vec2>,
+    sockets: Vec<Vec2>,
+    beacons: Vec<Vec2>,
     /// The middles of the gates.
     gates: Vec<Vec2>,
     /// The middle of the zone.
@@ -91,6 +93,8 @@ impl Bots {
             ring: arena.circle,
             via: arena.via,
             drop: arena.drop,
+            sockets: arena.sockets.clone(),
+            beacons: arena.beacons.clone(),
             gates: arena.gates.iter().map(|g| g.at).collect(),
             home: arena.zone.iter().sum::<Vec2>() / arena.zone.len().max(1) as f32,
             minds: Vec::new(),
@@ -123,27 +127,74 @@ impl Bots {
         Goal::Go(hoop + Vec2::Y * if over { -2.5 } else { 3.3 })
     }
 
-    /// A mission: gates are for the ram; anything else is taken where it is wanted.
+    /// A mission: gates are for the ram and the charges, and come first; a ram is for what lives
+    /// there as well; anything else is taken where it is wanted.
     fn work(&self, sim: &Sim, who: usize, held: Option<usize>) -> Goal {
         /// How far off a gate it winds up, and how near that is near enough.
         const BACK: f32 = 4.6;
         const NEAR: f32 = 1.3;
         let (me, rules) = (sim.ship(who).at, sim.rules());
-        let job = rules.mode.mission().map(|m| m.job);
-        let there = |i: &usize| rules.lots[*i].gone == 0 && sim.holder(*i).is_none();
-        if held.is_none() {
+        let near = |at: &Vec2| at.distance(me);
+        let nearest = |a: &Vec2, b: &Vec2| near(a).total_cmp(&near(b));
+        let gate = rules.gates.iter().position(|left| *left > 0);
+        let breaks = |what| matches!(what, What::Ram | What::Charge);
+        let hunt = rules.mode.mission().is_some_and(|m| m.job == Job::Hunt);
+        let Some(held) = held else {
+            let wanted = |i: &usize| {
+                let lot = &rules.lots[*i];
+                let use_for = match gate {
+                    Some(_) => breaks(lot.what),
+                    None => hunt || !breaks(lot.what),
+                };
+                let there = lot.gone == 0 && sim.holder(*i).is_none();
+                there && use_for && lot.what != What::Boctopus
+            };
             // What is falling before what hangs, and then the nearest.
-            let order = |i: &usize| (rules.lots[*i].hung, sim.thing(*i).at.distance(me));
-            let next = (0..sim.things()).filter(there);
+            let order = |i: &usize| (rules.lots[*i].hung, near(&sim.thing(*i).at));
+            let next = (0..sim.things()).filter(wanted);
             let next = next.min_by(|a, b| order(a).partial_cmp(&order(b)).expect("a distance"));
-            return next.map_or(Goal::Go(me), Goal::Fetch);
+            let dark = self
+                .beacons
+                .iter()
+                .zip(&rules.lit)
+                .filter(|(_, lit)| !**lit);
+            let beacon = dark.map(|(at, _)| *at).min_by(nearest);
+            return match (next, beacon) {
+                (Some(i), _) => Goal::Fetch(i),
+                (None, at) => Goal::Go(at.unwrap_or(me)),
+            };
+        };
+        let what = rules.lots[held].what;
+        if what == What::Boctopus {
+            // Not what it came for, or just that: against the nearest wall.
+            let wall = -sim.walls().off(me, &rules.gates);
+            return Goal::Hurl(wall.normalize_or(Vec2::X));
         }
-        if job != Some(Job::Gates) {
+        if what == What::Cell {
+            let dark = self
+                .sockets
+                .iter()
+                .zip(&rules.lit)
+                .filter(|(_, lit)| !**lit);
+            let socket = dark.map(|(at, _)| *at).min_by(nearest);
+            return Goal::Go(socket.unwrap_or(me) + Vec2::Y * OVER);
+        }
+        if !breaks(what) {
             return Goal::Go(self.drop.unwrap_or_default() + Vec2::Y * OVER);
         }
-        let gate = rules.gates.iter().position(|left| *left > 0);
         let Some(gate) = gate.map(|i| self.gates[i]) else {
-            return Goal::Go(me);
+            let beasts = (rules.lots.iter().enumerate())
+                .filter(|(_, l)| hunt && l.what == What::Boctopus && l.gone == 0);
+            let beast = beasts.map(|(i, _)| sim.thing(i).at).min_by(nearest);
+            // With nothing left to break it puts it down.
+            let Some(at) = beast else {
+                return Goal::Hurl(Vec2::X);
+            };
+            let off = at - me;
+            return match off.length() < 6.0 && self.nav.sees(me, at) {
+                true => Goal::Hurl((off + Vec2::Y * off.length() * DROP).normalize_or(Vec2::X)),
+                false => Goal::Go(at),
+            };
         };
         let side = if me.x < gate.x { -1.0 } else { 1.0 };
         let from = gate + Vec2::X * side * BACK;
@@ -262,7 +313,7 @@ impl Bots {
         let left = next - me.at;
         // A thing on the beam swings; it is easier to be slow with it.
         let want = left.normalize_or_zero() * CRUISE.min(left.length() * 2.5);
-        let mut want = want + dodge(sim, who, want);
+        let mut want = want + dodge(sim, who, want) + shun(sim, me.at);
         if let Some(middle) = self.ring {
             let off = me.at - middle;
             let past = off.length() - (ring(sim.rules().round) - INSIDE);
@@ -314,6 +365,19 @@ fn dodge(sim: &Sim, who: usize, want: Vec2) -> Vec2 {
         .filter(|to| to.length() < LOOK && to.normalize_or_zero().dot(way) > 0.6)
         .map(|to| 1.0 - to.length() / LOOK);
     -way.perp() * ahead.fold(0.0, f32::max) * CRUISE
+}
+
+/// Away from whatever is awake and near enough to lash out.
+fn shun(sim: &Sim, me: Vec2) -> Vec2 {
+    const ROOM: f32 = 4.4;
+    let up = sim
+        .beasts()
+        .iter()
+        .filter(|b| b.awake && b.limp == 0 && !b.is_resting());
+    let there = up.filter(|b| sim.rules().lots[b.thing].gone == 0);
+    let off = there.map(|b| me - sim.thing(b.thing).at);
+    off.map(|off| off.normalize_or(Vec2::Y) * (ROOM - off.length()).max(0.0) * 1.8)
+        .sum()
 }
 
 /// Capture the flag, for a ship with a core on its beam or not.
@@ -422,30 +486,32 @@ mod tests {
     /// One bot by itself does every mission, in time.
     #[test]
     fn a_bot_can_do_every_mission() {
-        for mode in Mode::all().filter(|m| m.mission().is_some()) {
+        let fly = |mode: Mode| {
             let arena = Arena::of(mode);
             let (mut sim, mut bots) = (Sim::new(&arena, mode, 1), Bots::new(&arena));
+            let mut lashed = 0;
             while !sim.rules().is_over() {
                 assert!(sim.tick() < 300 * HZ, "a mission ends");
                 let hand = bots.fly(&sim, 0);
                 sim.step(&[hand]);
+                let hits = sim.events.iter();
+                lashed += hits.filter(|e| matches!(e, Event::Lashed { .. })).count();
             }
-            let r = sim.rules();
-            println!(
-                "{}: {:?} lost {} in {}",
-                mode.title(),
-                r.scores,
-                r.lost,
-                r.took / HZ
-            );
-            assert!(
-                r.won,
-                "{}: {:?}, gates {:?}",
-                mode.title(),
-                r.scores,
-                r.gates
-            );
-        }
+            let (r, at) = (sim.rules(), sim.ship(0).at);
+            let (name, took) = (mode.title(), r.took / HZ);
+            let (scores, lost) = (&r.scores, r.lost);
+            let how =
+                format!("{name}: {scores:?} lost {lost}, lashed {lashed}, in {took}, at {at}");
+            println!("{how}");
+            (!r.won).then_some(how)
+        };
+        let missions = Mode::all().filter(|m| m.mission().is_some());
+        let failed: Vec<_> = std::thread::scope(|s| {
+            let all: Vec<_> = missions.map(|m| s.spawn(move || fly(m))).collect();
+            let all = all.into_iter();
+            all.filter_map(|t| t.join().expect("it flew")).collect()
+        });
+        assert!(failed.is_empty(), "{failed:?}");
     }
 
     #[test]

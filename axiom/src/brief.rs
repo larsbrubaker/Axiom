@@ -16,7 +16,7 @@ fn color(c: Vec3) -> Color {
     Color::rgba(c.x, c.y, c.z, 1.0)
 }
 
-fn metal(medal: Medal) -> Color {
+pub fn metal(medal: Medal) -> Color {
     color(gfg_scene::srgb(medal.rgb()).powf(1.0 / 2.2))
 }
 
@@ -59,21 +59,37 @@ pub fn tally(ctx: &mut dyn DrawCtx, session: &Session, mission: &Mission, size: 
 /// take hold of.
 pub fn goals(session: &Session, mission: &Mission) -> Vec<(Vec2, Color)> {
     let rules = session.sim.rules();
-    let held = (0..rules.lots.len()).any(|i| session.sim.holder(i).is_some());
-    if held && mission.job == Job::Gates {
-        let gate = rules.gates.iter().position(|left| *left > 0);
-        return gate.map_or(Vec::new(), |i| vec![(session.arena.gates[i].at, CYAN)]);
+    let arena = &session.arena;
+    let held = (0..rules.lots.len()).find(|i| session.sim.holder(*i).is_some());
+    let held = held.map(|i| rules.lots[i].what);
+    let dark = |places: &[Vec2], from: usize| -> Vec<(Vec2, Color)> {
+        let lit = rules.lit.iter().skip(from);
+        let dark = places.iter().zip(lit).filter(|(_, lit)| !**lit);
+        dark.map(|(at, _)| (*at, CYAN)).collect()
+    };
+    if mission.job == Job::Beacons {
+        return dark(&arena.beacons, arena.sockets.len());
     }
-    if held {
-        let tint = color(works::drop_tint(session));
-        return session
-            .arena
-            .drop
-            .map(|at| (at, tint))
-            .into_iter()
+    if held == Some(What::Cell) {
+        return dark(&arena.sockets, 0);
+    }
+    if matches!(held, Some(What::Ram | What::Charge)) && mission.job != Job::Hunt {
+        let gate = rules.gates.iter().position(|left| *left > 0);
+        return gate.map_or(Vec::new(), |i| vec![(arena.gates[i].at, CYAN)]);
+    }
+    if mission.job == Job::Hunt {
+        let beasts = rules.lots.iter().enumerate();
+        let up = beasts.filter(|(_, l)| l.what == What::Boctopus && l.gone == 0);
+        return up
+            .map(|(i, l)| (session.thing_at(i), color(works::tint(l.what))))
             .collect();
     }
-    let lots = rules.lots.iter().enumerate().filter(|(_, l)| l.gone == 0);
+    if held.is_some() {
+        let tint = color(works::drop_tint(session));
+        return arena.drop.map(|at| (at, tint)).into_iter().collect();
+    }
+    let lots = rules.lots.iter().enumerate();
+    let lots = lots.filter(|(_, l)| l.gone == 0 && l.what != What::Boctopus);
     lots.map(|(i, l)| (session.thing_at(i), color(works::tint(l.what))))
         .collect()
 }

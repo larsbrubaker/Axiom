@@ -107,6 +107,20 @@ impl Voice {
                 s.note(Wave::Saw, 0.0, (520.0, 60.0), 0.5, 0.16);
                 s.puff(0.05, (1800.0, 200.0), 0.4, 0.3);
             }
+            // Something big and slow, from below.
+            Tone::Growl => {
+                s.note(Wave::Saw, 0.0, (58.0, 41.0), 1.1, 0.24);
+                s.note(Wave::Saw, 0.08, (87.0, 55.0), 0.9, 0.14);
+                s.puff(0.0, (240.0, 90.0), 1.0, 0.35);
+            }
+            Tone::Lash => {
+                s.puff(0.0, (3200.0, 500.0), 0.14, 0.5);
+                s.note(Wave::Saw, 0.03, (1200.0, 70.0), 0.4, 0.18);
+            }
+            Tone::Yelp => {
+                s.note(Wave::Triangle, 0.0, (900.0, 300.0), 0.25, 0.22);
+                s.note(Wave::Triangle, 0.16, (620.0, 180.0), 0.35, 0.18);
+            }
             Tone::Bell => chime(&[988.0, 988.0], 0.22, 0.9, 0.2),
             Tone::Beep => s.note(Wave::Triangle, 0.0, (880.0, 880.0), 0.1, 0.22),
             Tone::Over => chime(&[784.0, 659.0, 523.0, 1047.0], 0.15, 0.7, 0.2),
@@ -125,7 +139,9 @@ pub fn felt(tones: &[Tone]) {
         Tone::Miss | Tone::Beep => 0.0,
         Tone::Over => 250.0,
         Tone::Blast(big) => 60.0 + 120.0 * big,
-        Tone::Out => 200.0,
+        Tone::Out | Tone::Lash => 200.0,
+        Tone::Growl => 90.0,
+        Tone::Yelp => 60.0,
     };
     buzz(tones.iter().map(long).fold(0.0, f32::max) as u32);
 }

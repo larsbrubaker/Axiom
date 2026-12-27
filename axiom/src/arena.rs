@@ -14,6 +14,9 @@
 //! - `bomb x y`, `big x y`, `emp x y`: where one hangs.
 //! - `drop x y`: the furnace or the cooler, where a mission's things are brought.
 //! - `crystal x y`, `ram x y`, `vent x y`: one to haul, the one to throw, where embers fall from.
+//! - `cell x y`, `charge x y`, `heart x y`: a lamp's power, what blows gates up, the heavy one.
+//! - `socket x y`: a dead lamp a cell belongs in. `beacon x y`: a place to fly through.
+//! - `boctopus x y`: where one sleeps.
 //! - `gate x y  x y ...`: a gate, like a pad.
 //! - `via x y`: a way round that the second ship of a side may take: not the shortest.
 //! - `zone x y ...`: the outline of where the ball earns the bonus; `ring x y`: the ring round it.
@@ -21,7 +24,6 @@
 
 use glam::{Vec2, Vec3};
 
-use crate::mission::Job;
 use crate::mode::Mode;
 use crate::rules::{Field, Lot, What, RIM};
 
@@ -59,9 +61,11 @@ pub struct Arena {
     pub cargo: Vec<(What, Vec2)>,
     pub drop: Option<Vec2>,
     pub vents: Vec<Vec2>,
+    pub sockets: Vec<Vec2>,
+    pub beacons: Vec<Vec2>,
     pub gates: Vec<Fixture>,
     /// The two ends of the hoop's rim, as it is cut by the ships' plane.
-    rim: Vec<Outline>,
+    pub(crate) rim: Vec<Outline>,
     pub zone: Outline,
     pub ring: Option<Vec2>,
     pub lights: Vec<Light>,
@@ -98,11 +102,11 @@ impl Arena {
         const EMBERS: usize = 3;
         let all = |things: &[(What, Vec2)]| things.iter().map(|b| Lot::new(b.0, b.1)).collect();
         match mode {
-            Mode::Mine(_) if mode.mission().is_some_and(|m| m.job == Job::Embers) => {
+            Mode::Mine(_) => {
                 let vents = self.vents.iter().take(EMBERS);
-                vents.map(|at| Lot::new(What::Ember, *at)).collect()
+                let embers = vents.map(|at| Lot::new(What::Ember, *at));
+                embers.chain(all(&self.cargo)).collect()
             }
-            Mode::Mine(_) => all(&self.cargo),
             Mode::KeepAway | Mode::Hoops => vec![Lot::new(What::Ball, self.ball)],
             Mode::Sumo => Vec::new(),
             Mode::Bombs => all(&self.bombs),
@@ -120,6 +124,8 @@ impl Arena {
             ring: self.circle,
             drop: self.drop,
             vents: self.vents.clone(),
+            sockets: self.sockets.clone(),
+            beacons: self.beacons.clone(),
             gates: self.gates.iter().map(|g| g.outline.clone()).collect(),
         }
     }
@@ -181,6 +187,12 @@ impl Arena {
                 "emp" => arena.bombs.push((What::Emp, point()?)),
                 "crystal" => arena.cargo.push((What::Crystal, point()?)),
                 "ram" => arena.cargo.push((What::Ram, point()?)),
+                "cell" => arena.cargo.push((What::Cell, point()?)),
+                "charge" => arena.cargo.push((What::Charge, point()?)),
+                "heart" => arena.cargo.push((What::Heart, point()?)),
+                "boctopus" => arena.cargo.push((What::Boctopus, point()?)),
+                "socket" => arena.sockets.push(point()?),
+                "beacon" => arena.beacons.push(point()?),
                 "drop" => arena.drop = Some(point()?),
                 "vent" => arena.vents.push(point()?),
                 "gate" => arena.gates.push(fixture()?),
@@ -309,7 +321,11 @@ mod tests {
                 assert!(depths.all(|d| d < -0.45), "{mode:?}: {at} is in the open");
             }
             let field = a.field();
-            assert!(!lots.is_empty() || mode == Mode::Sumo, "{mode:?}");
+            let bare = mode == Mode::Sumo || !field.beacons.is_empty();
+            assert!(!lots.is_empty() || bare, "{mode:?}");
+            for at in field.sockets.iter().chain(&field.beacons) {
+                assert!(a.depth(*at) < -1.0, "{mode:?}: {at} can be got to");
+            }
             assert!(lots.iter().all(|l| l.home != Vec2::ZERO), "each says where");
             assert_eq!(field.hoop.is_some(), mode == Mode::Hoops);
             assert_eq!(field.ring.is_some(), mode == Mode::Sumo);

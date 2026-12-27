@@ -32,13 +32,14 @@ pub struct Blast {
     pub wind: f32,
     pub push: f32,
     /// Ticks until there is another.
-    again: u32,
+    pub(super) again: u32,
 }
 
 pub fn blast(what: What) -> Blast {
     let (reach, wind, push, again) = match what {
         What::BigBomb => (4.6, 9.0, 13.0, 16 * HZ),
         What::Emp => (7.0, 0.0, 0.0, 14 * HZ),
+        What::Charge => (2.8, 5.0, 9.0, 2 * HZ),
         _ => (2.1, 4.5, 8.0, 3 * HZ),
     };
     Blast {

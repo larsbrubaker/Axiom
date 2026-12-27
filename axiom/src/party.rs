@@ -167,8 +167,8 @@ fn felt_by(session: &Session, ship: usize, event: &Event) -> Option<Tone> {
         Event::Miss(who) | Event::Throw { who, .. } => who == ship,
         Event::Knock { at, .. } => at.distance(session.sim.ship(ship).at) < 0.05,
         Event::Taken(side) | Event::Home(side) => side == ours,
-        Event::Out { who, .. } => who == ship,
-        Event::Broke { .. } | Event::Burst(_) => true,
+        Event::Out { who, .. } | Event::Lashed { who } => who == ship,
+        Event::Broke { .. } | Event::Burst(_) | Event::Woke(_) | Event::Dazed(_) => true,
         Event::Blast { at, .. } => at.distance(session.sim.ship(ship).at) < NEAR,
         Event::Point { side, .. } if side != ours => {
             // Where others score off each other all the time, it is not news.

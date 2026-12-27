@@ -25,6 +25,8 @@ pub struct Button<A> {
     pub words: String,
     /// The one to press, or the one that is on.
     pub lit: bool,
+    /// Its edge, if not the usual: a mission's medal.
+    pub edge: Option<Color>,
 }
 
 impl<A> Button<A> {
@@ -40,7 +42,8 @@ impl<A> Button<A> {
         } else {
             SHADE
         };
-        plate(ctx, self.at, self.size, 9.0 * u, fill, CYAN.with_alpha(0.8));
+        let edge = self.edge.unwrap_or(CYAN.with_alpha(0.8));
+        plate(ctx, self.at, self.size, 9.0 * u, fill, edge);
         let middle = self.at + Vec2::new(self.size.x / 2.0, self.size.y / 2.0 - 5.5 * u);
         let most = self.size.x * 0.86;
         text(ctx, &self.words, middle.into(), 17.0 * u, most, PAPER);
@@ -74,6 +77,7 @@ pub fn buttons(session: &Session, size: Vec2, room: Room) -> Vec<Button<Action>>
                 action,
                 words: words.into(),
                 lit: i == last,
+                edge: None,
             };
             all.into_iter().enumerate().map(button).collect()
         }

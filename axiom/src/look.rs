@@ -6,6 +6,7 @@ use gfg_toy::{Ball, Glow, Lamp, Lights, Part, Toy};
 use glam::{Mat4, Quat, Vec2, Vec3};
 
 use crate::cavern::BACK;
+use crate::den;
 use crate::dock::SEAT;
 use crate::grapple::REACH;
 use crate::hazards::cold;
@@ -71,6 +72,7 @@ pub fn toy(session: &Session, set: &Parts, aspect: f32) -> Toy {
     let rules = session.sim.rules();
     hazards(session, set, &mut parts);
     works::draw(session, set, &mut parts);
+    den::draw(session, set, &mut parts);
     let balls = (0..session.sim.things()).filter_map(|i| {
         let what = rules.lots[i].what;
         let ball = matches!(what, What::Ball | What::Core(_) | What::Emp);
@@ -104,11 +106,12 @@ pub fn toy(session: &Session, set: &Parts, aspect: f32) -> Toy {
         })
     });
     let balls = balls.collect();
+    let day = works::daylight(session);
     Toy {
         camera,
         sun_direction: Vec3::new(-0.55, 0.75, 0.95),
-        sun: Vec3::new(1.15, 1.12, 1.10),
-        sky: Vec3::new(0.50, 0.55, 0.68),
+        sun: Vec3::new(1.15, 1.12, 1.10) * day,
+        sky: Vec3::new(0.50, 0.55, 0.68) * day,
         background: srgb(0x010102),
         floor: BACK - 3.0,
         fade: (BACK - 1.0, BACK - 3.0),
@@ -235,6 +238,7 @@ pub fn lights(session: &Session) -> Lights {
     glows.append(&mut glares);
     l.glows = glows;
     works::lights(session, &mut l);
+    den::lights(session, &mut l);
     l
 }
 

@@ -4,7 +4,7 @@
 //! for a moment and then falls: in the cooler it counts, and one that lands is lost. Enough of
 //! them and the job is done; too many lost, or no time left, and it is not.
 
-use super::{Field, Rules, Seen};
+use super::{Field, Rules, Seen, What};
 use crate::arena::depth;
 use crate::flight::HZ;
 use crate::grapple::RAM;
@@ -17,7 +17,9 @@ pub const DROP: f32 = 1.7;
 const BRITTLE: f32 = 6.5;
 /// How long until there is another where one broke; and what is used up never comes back.
 const AGAIN: u32 = HZ * 3 / 2;
-const NEVER: u32 = u32::MAX;
+pub(super) const NEVER: u32 = u32::MAX;
+/// Ticks something lies where it was left.
+const FORGOTTEN: u32 = 15 * HZ;
 /// What a gate stands: each knock harder than `SOFT` takes off how hard it was, in tenths.
 pub const GATE: u32 = 300;
 const SOFT: f32 = 2.5;
@@ -40,26 +42,42 @@ impl Rules {
             return;
         }
         self.took += 1;
-        match mission.job {
-            Job::Haul => self.haul(seen, field, events),
-            Job::Gates => self.gates(seen, field, events),
-            Job::Embers => self.embers(seen, field, events),
-        }
+        self.tidy();
+        // Whatever there is of each: what is counted is up to the mission.
+        let counts = mission.job == Job::Gates;
+        self.haul(seen, field, events);
+        self.gates(seen, field, counts, events);
+        self.embers(seen, field, events);
+        self.charges(seen, field, counts, events);
+        self.cells(seen, field, events);
+        self.beacons(seen, field, events);
         self.won = self.scores[0] >= mission.goal;
         if self.won || (mission.job == Job::Embers && self.lost >= LANDED) {
             self.left = 0;
         }
     }
 
+    /// What has lain about for long goes back to where it hung: it may be where nobody can get it.
+    fn tidy(&mut self) {
+        for i in 0..self.lots.len() {
+            let lot = self.lots[i];
+            let lives = matches!(lot.what, What::Ember | What::Boctopus);
+            if !lives && lot.is_loose() && lot.idle > FORGOTTEN {
+                self.hang(i);
+            }
+        }
+    }
+
     fn haul(&mut self, seen: &Seen, field: &Field, events: &mut Vec<Event>) {
         for i in 0..self.lots.len() {
             let (at, lot) = (seen.things[i].at, self.lots[i]);
-            if lot.hung || lot.gone > 0 {
+            let brittle = lot.what == What::Crystal;
+            if lot.hung || lot.gone > 0 || !(brittle || lot.what == What::Heart) {
                 continue;
             }
             if self.delivers(i, seen, field, events) {
                 self.lots[i].gone = NEVER;
-            } else if seen.knocks[i] > BRITTLE {
+            } else if brittle && seen.knocks[i] > BRITTLE {
                 self.lots[i].gone = AGAIN;
                 self.lost += 1;
                 let what = lot.what;
@@ -68,20 +86,35 @@ impl Rules {
         }
     }
 
-    fn gates(&mut self, seen: &Seen, field: &Field, events: &mut Vec<Event>) {
-        let (ram, knock) = (seen.things[0].at, seen.knocks[0]);
-        if knock < SOFT {
-            return;
-        }
-        for (i, gate) in field.gates.iter().enumerate() {
-            let left = self.gates[i];
-            if left == 0 || -depth(gate, ram) > RAM.radius + 0.2 {
+    fn gates(&mut self, seen: &Seen, field: &Field, counts: bool, events: &mut Vec<Event>) {
+        for ram in 0..self.lots.len() {
+            let (at, knock) = (seen.things[ram].at, seen.knocks[ram]);
+            if self.lots[ram].what != What::Ram || knock < SOFT {
                 continue;
             }
-            self.gates[i] = left.saturating_sub((knock * 10.0) as u32);
-            if self.gates[i] == 0 {
-                events.push(Event::Burst(i));
-                let by = self.lots[0].last.unwrap_or(0);
+            let by = self.lots[ram].last.unwrap_or(0);
+            for (i, gate) in field.gates.iter().enumerate() {
+                if -depth(gate, at) < RAM.radius + 0.2 {
+                    self.batter(i, (knock * 10.0) as u32, by, counts, events);
+                }
+            }
+        }
+    }
+
+    /// Wears a gate down, and when it bursts counts it if that is the job.
+    pub(super) fn batter(
+        &mut self,
+        gate: usize,
+        by_much: u32,
+        by: usize,
+        counts: bool,
+        events: &mut Vec<Event>,
+    ) {
+        let left = self.gates[gate];
+        self.gates[gate] = left.saturating_sub(by_much);
+        if left > 0 && self.gates[gate] == 0 {
+            events.push(Event::Burst(gate));
+            if counts {
                 self.point(0, by, 1, events);
             }
         }
@@ -90,7 +123,7 @@ impl Rules {
     fn embers(&mut self, seen: &Seen, field: &Field, events: &mut Vec<Event>) {
         for i in 0..self.lots.len() {
             let (at, lot) = (seen.things[i].at, self.lots[i]);
-            if lot.gone > 0 {
+            if lot.what != What::Ember || lot.gone > 0 {
                 continue;
             }
             if lot.hung {
@@ -141,7 +174,7 @@ mod tests {
     use glam::Vec2;
 
     use super::super::tests::{Table, AWAY};
-    use super::super::{Lot, What};
+    use super::super::Lot;
     use super::*;
     use crate::mode::Mode;
 
@@ -186,6 +219,16 @@ mod tests {
             t.tick(&[(AWAY, None); 2]);
         }
         assert!(t.0.lots[0].gone > 0 && t.0.scores == [1], "used up");
+    }
+
+    #[test]
+    fn what_is_left_lying_goes_back() {
+        let mut t = table(1, &[What::Ram]);
+        t.tick(&[(AWAY, Some(0))]);
+        (0..FORGOTTEN).for_each(|_| drop(t.tick(&[(AWAY, None)])));
+        assert!(!t.0.lots[0].hung);
+        t.tick(&[(AWAY, None)]);
+        assert!(t.0.lots[0].hung);
     }
 
     #[test]

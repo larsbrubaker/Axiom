@@ -395,6 +395,9 @@ fn told(mode: Mode, event: &Event, tick: u32) -> Option<String> {
             format!("{} is out{by}", mode.name(who))
         }
         Event::Broke { at, what } => format!("a {what:?} broke at {at}"),
+        Event::Woke(at) => format!("a Boctopus woke at {at}"),
+        Event::Lashed { who } => format!("a Boctopus hit {}", mode.name(who)),
+        Event::Dazed(at) => format!("a Boctopus was hit at {at}"),
         Event::Burst(gate) => format!("gate {gate} burst"),
         Event::Call(call) => format!("{call:?}"),
     };

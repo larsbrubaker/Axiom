@@ -10,6 +10,7 @@ use gfg_toy::{Material, Mesh, MeshId, ToyRenderer};
 use glam::{Quat, Vec2, Vec3};
 
 use crate::arena::{Arena, Fixture};
+use crate::den::Bodies;
 use crate::works::Works;
 use crate::{base, cavern, dock, hazards};
 
@@ -39,6 +40,7 @@ pub struct Parts {
     pub bomb_lights: MeshId,
     pub clamp: MeshId,
     pub works: Works,
+    pub den: Bodies,
     pub ship: ShipParts,
     /// A bar along x, a unit long and a unit in radius.
     pub bar: MeshId,
@@ -359,6 +361,7 @@ impl Parts {
             bomb_lights: renderer.add(bomb_lights),
             clamp: renderer.add(hazards::clamp()),
             works: Works::new(renderer),
+            den: Bodies::new(renderer),
             ship: ShipParts::new(renderer),
             bar: renderer.add(bar()),
             dot: renderer.add(dot),

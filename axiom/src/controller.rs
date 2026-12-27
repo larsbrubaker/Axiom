@@ -175,8 +175,12 @@ impl Controller {
             Tone::Taken => Some("Core taken!"),
             Tone::Home => Some("Core's home"),
             Tone::Point => Some("Point!"),
+            Tone::Lost if self.face.mode.mission().is_some() => Some("Lost one"),
             Tone::Lost => Some("They score"),
             Tone::Out => Some("You're out!"),
+            Tone::Growl => Some("It is awake"),
+            Tone::Lash => Some("It got you!"),
+            Tone::Yelp => Some("Good hit!"),
             _ => None,
         }
     }
@@ -225,6 +229,7 @@ impl Controller {
                     action: Press::Steer(*steer),
                     words: name.to_string(),
                     lit: false,
+                    edge: None,
                 })
                 .collect();
         }
@@ -243,6 +248,7 @@ impl Controller {
                 action,
                 words,
                 lit,
+                edge: None,
             })
         };
         let steer = STEERS.iter().find(|s| s.0 == self.steering.steer());

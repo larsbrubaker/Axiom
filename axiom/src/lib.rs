@@ -6,6 +6,7 @@
 //! - `arena`: a level, read from `levels/`.
 //! - `flight`, `grapple`: what a ship and its beam do in a tick, with the original's numbers.
 //! - `mode`: the games there are, `mission`: those down the mine; `rules`: how each is scored and won.
+//! - `boctopus`: what lives in the mine, and `walls`: what can be seen from where.
 //! - `sim`: all of that and the physics.
 //! - `nav`, `bot`: ships nobody is flying.
 //!
@@ -13,7 +14,7 @@
 //! - `hands`: keys, gamepad and thumbs, turned into commands.
 //! - `run`: a sitting: the game and its sparks; `frame`: where the camera looks. `crew`: whose hands fly what.
 //! - `heard`: what it sounds like.
-//! - `cavern`, `parts` (`dock`, `base`, `hazards`, `works`), `look`: the rock, the machines, and a frame of them for gfg-toy.
+//! - `cavern`, `parts` (`dock`, `base`, `hazards`, `works`, `den`), `look`: the rock, the machines, and a frame of them for gfg-toy.
 //! - `hud`: the words, `board`: the first screen's, `brief`: a mission's. `view`: the widget with all of it.
 //!
 //! Phones as controllers:
@@ -23,12 +24,14 @@
 pub mod arena;
 mod base;
 pub mod board;
+pub mod boctopus;
 pub mod bot;
 mod brief;
 pub mod cavern;
 pub mod console;
 pub mod controller;
 pub mod crew;
+mod den;
 mod dock;
 pub mod flight;
 mod frame;
@@ -47,5 +50,6 @@ pub mod rules;
 pub mod run;
 pub mod sim;
 pub mod view;
+pub mod walls;
 pub mod wire;
 mod works;

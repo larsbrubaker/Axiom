@@ -5,6 +5,7 @@
 //! that is out aside and brings it back. What is peculiar to a game is in its own file.
 
 mod bombs;
+mod errands;
 mod flag;
 mod hoops;
 mod keep_away;
@@ -12,6 +13,7 @@ mod mine;
 mod sumo;
 
 pub use bombs::{blast, Blast};
+pub use errands::FUSE;
 pub use flag::BASE;
 pub use hoops::RIM;
 pub use mine::{DROP, GATE};
@@ -55,6 +57,14 @@ pub enum What {
     Ram,
     /// Hot, and falling.
     Ember,
+    /// Power for a dead lamp.
+    Cell,
+    /// To blow gates up with; taking it lights it.
+    Charge,
+    /// What the mine was dug for.
+    Heart,
+    /// Alive.
+    Boctopus,
 }
 
 impl What {
@@ -64,7 +74,11 @@ impl What {
 
     /// Whether it is what a mission is about.
     pub fn is_work(self) -> bool {
-        matches!(self, What::Crystal | What::Ram | What::Ember)
+        use What::*;
+        matches!(
+            self,
+            Crystal | Ram | Ember | Cell | Charge | Heart | Boctopus
+        )
     }
 }
 
@@ -82,6 +96,8 @@ pub struct Lot {
     pub gone: u32,
     /// How many there have been before this one.
     pub turn: u32,
+    /// Ticks its fuse has burnt.
+    pub fuse: u32,
 }
 
 impl Lot {
@@ -94,6 +110,7 @@ impl Lot {
             idle: 0,
             gone: 0,
             turn: 0,
+            fuse: 0,
         }
     }
 
@@ -124,6 +141,9 @@ pub struct Field {
     pub drop: Option<Vec2>,
     pub vents: Vec<Vec2>,
     pub gates: Vec<Outline>,
+    /// Dead lamps, and places to fly through.
+    pub sockets: Vec<Vec2>,
+    pub beacons: Vec<Vec2>,
 }
 
 /// Where everything is at the end of a tick, whose beam each thing is on, and how hard each was
@@ -164,7 +184,9 @@ pub struct Rules {
     /// Where the ball was let go of, and where it was a tick ago.
     from: Vec2,
     was: Vec2,
-    /// On a mission: what each gate still stands, how much was lost, ticks it has taken, and
+    /// On a mission: which sockets are lit, and then which beacons.
+    pub lit: Vec<bool>,
+    /// What each gate still stands, how much was lost, ticks it has taken, and
     /// whether it is done.
     pub gates: Vec<u32>,
     pub lost: u32,
@@ -192,6 +214,7 @@ impl Rules {
             linger: 0,
             bonus: false,
             from: Vec2::ZERO,
+            lit: Vec::new(),
             gates: Vec::new(),
             lost: 0,
             took: 0,
@@ -258,7 +281,7 @@ impl Rules {
             if lot.gone > 0 {
                 lot.gone -= 1;
                 if lot.gone == 0 {
-                    (lot.hung, lot.last, lot.idle) = (true, None, 0);
+                    (lot.hung, lot.last, lot.idle, lot.fuse) = (true, None, 0, 0);
                 }
             }
         }

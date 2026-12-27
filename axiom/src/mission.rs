@@ -12,6 +12,12 @@ pub enum Job {
     Gates,
     /// Catch what falls from the roof before it lands, and put it out.
     Embers,
+    /// Bring every dead lamp its power.
+    Cells,
+    /// Fly through every beacon.
+    Beacons,
+    /// Knock down what lives there.
+    Hunt,
 }
 
 pub struct Mission {
@@ -29,7 +35,7 @@ pub struct Mission {
     pub level: &'static str,
 }
 
-pub const MISSIONS: [Mission; 3] = [
+pub const MISSIONS: [Mission; 12] = [
     Mission {
         name: "Glass Harvest",
         how: "Haul every crystal into the furnace. Gently: they break.",
@@ -62,6 +68,105 @@ pub const MISSIONS: [Mission; 3] = [
         gold: 45,
         silver: 70,
         level: include_str!("../levels/hot_rain.arena"),
+    },
+    Mission {
+        name: "Something Stirs",
+        how: "Haul the crystals home. Do not wake what sleeps down there.",
+        job: Job::Haul,
+        count: "Crystals",
+        goal: 4,
+        seconds: 180,
+        gold: 60,
+        silver: 95,
+        level: include_str!("../levels/something_stirs.arena"),
+    },
+    Mission {
+        name: "Lights Out",
+        how: "Bring each dead lamp a power cell.",
+        job: Job::Cells,
+        count: "Lamps",
+        goal: 4,
+        seconds: 180,
+        gold: 35,
+        silver: 55,
+        level: include_str!("../levels/lights_out.arena"),
+    },
+    Mission {
+        name: "Short Fuse",
+        how: "Taking a charge lights it: eight seconds. Throw it at the gates.",
+        job: Job::Gates,
+        count: "Gates",
+        goal: 3,
+        seconds: 180,
+        gold: 35,
+        silver: 60,
+        level: include_str!("../levels/short_fuse.arena"),
+    },
+    Mission {
+        name: "Lamplighter",
+        how: "Fly through every beacon. Nothing to haul: just fly.",
+        job: Job::Beacons,
+        count: "Beacons",
+        goal: 10,
+        seconds: 120,
+        gold: 20,
+        silver: 32,
+        level: include_str!("../levels/lamplighter.arena"),
+    },
+    Mission {
+        name: "Night Shift",
+        how: "Embers again, the cooler high up, and you are not alone.",
+        job: Job::Embers,
+        count: "Caught",
+        goal: 8,
+        seconds: 180,
+        gold: 40,
+        silver: 65,
+        level: include_str!("../levels/night_shift.arena"),
+    },
+    Mission {
+        name: "Break In",
+        how: "Ram the gates down, then haul home what is behind them.",
+        job: Job::Haul,
+        count: "Crystals",
+        goal: 3,
+        seconds: 240,
+        gold: 90,
+        silver: 140,
+        level: include_str!("../levels/break_in.arena"),
+    },
+    Mission {
+        name: "Pest Control",
+        how: "Throw a ram at them, or them at a wall. Three hits each.",
+        job: Job::Hunt,
+        count: "Down",
+        goal: 2,
+        seconds: 240,
+        gold: 75,
+        silver: 130,
+        level: include_str!("../levels/pest_control.arena"),
+    },
+    Mission {
+        name: "The Nest",
+        how: "Five dead lamps, and they live between them.",
+        job: Job::Cells,
+        count: "Lamps",
+        goal: 5,
+        seconds: 240,
+        gold: 75,
+        silver: 120,
+        level: include_str!("../levels/the_nest.arena"),
+    },
+    Mission {
+        name: "The Heart",
+        how: "Haul the heart of the mine up the shaft. It is heavy.",
+        job: Job::Haul,
+        count: "Heart",
+        goal: 1,
+        seconds: 240,
+        gold: 28,
+        silver: 50,
+        level: include_str!("../levels/the_heart.arena"),
     },
 ];
 
