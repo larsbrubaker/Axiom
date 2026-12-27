@@ -1,0 +1,15 @@
+# Axiom in a desktop window, for working on it.
+[package]
+name = "axiom-native"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+axiom = { workspace = true }
+agg-gui = { workspace = true }
+agg-gui-shell = { workspace = true }
+
+[lints]
+workspace = true

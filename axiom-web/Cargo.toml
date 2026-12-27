@@ -1,0 +1,27 @@
+# Axiom in a browser: agg-gui-web-shell owns the canvas, the touches and the keys; this crate
+# starts the game on it. Natively it is an empty library.
+[package]
+name = "axiom-web"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+# The wasm-opt that wasm-pack brings refuses the wasm today's rustc writes; the release profile
+# already asks for a small build.
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+axiom = { workspace = true }
+agg-gui = { workspace = true }
+agg-gui-web-shell = { workspace = true, features = ["webgpu", "webgl"] }
+agg-gui-wgpu = { workspace = true, features = ["webgl"] }
+wasm-bindgen = { workspace = true }
+web-time = { workspace = true }
+
+[lints]
+workspace = true

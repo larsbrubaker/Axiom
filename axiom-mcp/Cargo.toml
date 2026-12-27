@@ -1,0 +1,20 @@
+# Axiom with no window, played through the Model Context Protocol: an AI client flies any number
+# of ships, runs the game a tick at a time and gets the screen as pictures.
+[package]
+name = "axiom-mcp"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+axiom = { workspace = true }
+gfg-mcp = { workspace = true }
+gfg-stage = { workspace = true }
+gfg-scene = { workspace = true }
+agg-gui = { workspace = true }
+glam = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

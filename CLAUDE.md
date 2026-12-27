@@ -1,0 +1,24 @@
+# Claude guidance for Axiom
+
+README.md says how to run it and what each crate is. The design and its open questions are
+`Docs/axiom` in the GreatFriendsGames repo.
+
+- **`axiom` is the game; the other crates are shells.** They open a window or a page, pass on
+  input and time, and decide nothing. The game crate knows no window, no browser and no thread.
+- **The simulation is deterministic.** `sim` and all it uses run at 60 ticks a second on
+  whole-number commands: no wall clock, no `std` trigonometry, nothing random. The same commands give
+  the same game natively and in a browser, and it can be saved, restored and replayed. What is
+  only seen (`run`'s camera and sparks, `look`, `cavern`, `hud`) stays out of it.
+- **The feel is the original's.** `flight` and `grapple` carry Hailey's own constants (100 of its units
+  are a metre). Change one only on purpose, and say so where it is.
+- **The original is reference only.** It is an archive on Lars's external drive: never write, build or
+  run anything there. Its libraries, SDKs and binaries never come here, and nothing of it is published
+  before Lars says so. This repo is private for the same reason.
+- **Look at it by playing it.** `axiom-mcp` flies every ship and pictures any tick. Check a change
+  to the look or the feel there, not by reading code.
+- **Everything must run on a phone's WebGL2** (`?webgl`). The look is `gfg-toy`'s: improve it
+  there, for every game, and never name this game in the engine.
+- **Fix a gap in our libraries in the library**, not round it here.
+- `tests/file_line_count.rs` stops a file at 800 lines: that means split it along its parts, never
+  squeeze it.
+- **Done** is `scripts/gates.sh` green.

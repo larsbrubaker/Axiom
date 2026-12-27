@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<!-- Axiom: one canvas filling the screen, drawn by axiom-web (built into public/pkg
+     by build.sh, loaded by src/main.js). The page only holds it and keeps the browser's own gestures off the canvas. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0b1018">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Axiom</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0b1018; overflow: hidden; overscroll-behavior: none; }
+  #game {
+    display: block; width: 100vw; height: 100vh; height: 100dvh; outline: none;
+    touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+  }
+  #status {
+    position: fixed; inset: 0; display: grid; place-items: center; pointer-events: none;
+    padding: 24px; text-align: center; color: #cfe8f5; font: 600 16px system-ui, sans-serif;
+  }
+</style>
+</head>
+<body>
+<canvas id="game" tabindex="0"></canvas>
+<div id="status">Loading…</div>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
