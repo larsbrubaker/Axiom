@@ -1,4 +1,4 @@
-// The page's build. The site serves it from /play/marbles/, so every path is relative.
+// The page's build. The site serves it from /play/axiom/, so every path is relative.
 import { defineConfig } from 'vite';
 
 export default defineConfig({

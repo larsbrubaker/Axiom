@@ -91,6 +91,8 @@ mod browser {
                 gfg_page::ask_for_tilt();
             }
         })?;
+        let holding = Rc::clone(&state);
+        gfg_page::on_menu(&window, move |open| holding.borrow_mut().held = open)?;
         let config = WebShellConfig::new(CANVAS_ID)
             .with_app_name("Axiom".to_string())
             // Beams turn and hoops drift whether or not anyone touches the page.

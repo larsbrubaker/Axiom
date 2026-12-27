@@ -37,6 +37,8 @@ pub struct State {
     party: Option<Party>,
     /// This is not the game but a phone steering one: `session` is idle.
     pub controller: Option<Controller>,
+    /// A menu is open over it: the game waits, though phones may still come and go.
+    pub held: bool,
     /// Seconds since the page or window opened.
     now: f64,
     size: Vec2,
@@ -96,9 +98,13 @@ impl State {
         if let Some(party) = &mut self.party {
             party.listen(&mut self.session, self.now);
         }
+        let dt = if self.held { 0.0 } else { dt };
         let events = self.session.advance(dt, &fingers, self.size);
         if let Some(party) = &mut self.party {
             party.tell(&self.session, &events, self.now);
+        }
+        if self.held {
+            return Heard::default();
         }
         let mut heard = Heard::of(&self.session, &events);
         if self.session.round != round {
