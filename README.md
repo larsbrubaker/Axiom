@@ -27,7 +27,7 @@ and `tess2-rust`.
 
 ```bash
 cargo run                       # a window
-web/build.sh && web/serve.py    # a browser, at http://localhost:8543 (?webgl for a phone's renderer)
+web/build.sh && web/serve.py    # a browser, at https://localhost:8543 (?webgl for a phone's renderer)
 cargo run -p axiom-mcp          # an AI client plays it, at http://127.0.0.1:47830/mcp
 scripts/gates.sh                # every check
 ```

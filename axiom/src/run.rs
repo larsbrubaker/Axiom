@@ -347,7 +347,12 @@ impl Session {
         // Never further than the whole arena.
         let (floor, top) = self.arena.bounds();
         let whole = (top - floor) / 2.0 - 1.5;
-        ((low + high) / 2.0, half.min(whole.y.max(whole.x / aspect)))
+        let half = half.min(whole.y.max(whole.x / aspect));
+        // Nor past its edge, where there is nothing to see.
+        let room = ((top - floor) / 2.0 - Vec2::new(half * aspect, half)).max(Vec2::ZERO);
+        let middle = (top + floor) / 2.0;
+        let at = ((low + high) / 2.0).clamp(middle - room, middle + room);
+        (at, half)
     }
 
     pub fn camera(&self) -> Camera {

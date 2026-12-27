@@ -163,3 +163,17 @@ fn the_same_hands_give_the_same_game_from_any_saved_tick() {
     }
     assert!(!game(3).restore(&saved));
 }
+
+#[test]
+fn the_ball_hangs_until_somebody_flies() {
+    let arena = Arena::round_one();
+    let mut sim = Sim::new(&arena, 2);
+    for _ in 0..300 {
+        sim.step(&[]);
+    }
+    assert_eq!(sim.thing(0).at, arena.ball);
+    for _ in 0..120 {
+        sim.step(&[Command::new(Vec2::Y, false)]);
+    }
+    assert!(sim.rules().running && sim.thing(0).at.y < arena.ball.y - 1.0);
+}

@@ -9,13 +9,15 @@ use std::collections::HashMap;
 use gfg_toy::{Material, Mesh};
 use glam::{Vec2, Vec3};
 
-use crate::arena::Arena;
+use crate::arena::{inside, Arena, Outline};
 
 /// The sheet's squares, metres.
 const CELL: f32 = 0.17;
 /// How far behind the ships the back wall is, and how far in front the rock stands.
 pub const BACK: f32 = -3.4;
 const FRONT: f32 = 0.9;
+/// All of a cavern is rock this near its outer edge.
+const WALL: f32 = 2.5;
 
 fn hash(x: i32, y: i32) -> f32 {
     let mut h = (x as u32).wrapping_mul(0x9E37_79B1) ^ (y as u32).wrapping_mul(0x85EB_CA77);
@@ -127,13 +129,76 @@ fn hash_at(p: Vec2) -> f32 {
     hash((p.x * 40.0) as i32, (p.y * 40.0) as i32)
 }
 
+/// The rock's outside alone. A cavern is made of outlines laid over each other, and where one is
+/// buried in the next there is no edge to see.
+struct Skin<'a> {
+    rocks: &'a [Outline],
+    edges: Vec<(Vec2, Vec2)>,
+}
+
+impl Skin<'_> {
+    fn of(arena: &Arena) -> Skin<'_> {
+        /// Edges are looked at in pieces this long, this far to either side.
+        const PIECE: f32 = 0.2;
+        const ASIDE: f32 = 0.02;
+        let mut skin = Skin {
+            rocks: &arena.rocks,
+            edges: Vec::new(),
+        };
+        let mut edges = Vec::new();
+        for rock in &arena.rocks {
+            for (a, b) in rock.iter().zip(rock.iter().cycle().skip(1)) {
+                let aside = (*b - *a).perp().normalize_or_zero() * ASIDE;
+                let pieces = (a.distance(*b) / PIECE).ceil().max(1.0) as usize;
+                let at = |i: usize| a.lerp(*b, i as f32 / pieces as f32);
+                let bare = |i: usize| {
+                    let mid = (at(i) + at(i + 1)) / 2.0;
+                    !(skin.solid(mid + aside) && skin.solid(mid - aside))
+                };
+                // Bare pieces in a row are one edge.
+                let mut from = None;
+                for i in 0..=pieces {
+                    let shows = i < pieces && bare(i);
+                    if shows && from.is_none() {
+                        from = Some(i);
+                    }
+                    if let Some(start) = from.filter(|_| !shows) {
+                        edges.push((at(start), at(i)));
+                        from = None;
+                    }
+                }
+            }
+        }
+        skin.edges = edges;
+        skin
+    }
+
+    fn solid(&self, p: Vec2) -> bool {
+        self.rocks.iter().any(|r| inside(r, p))
+    }
+
+    /// How far `p` is into the rock (above 0) or from it (below 0).
+    fn depth(&self, p: Vec2) -> f32 {
+        let away = self.edges.iter().map(|(a, b)| {
+            let along = *b - *a;
+            let t = (p - *a).dot(along) / along.length_squared().max(1e-12);
+            p.distance_squared(*a + along * t.clamp(0.0, 1.0))
+        });
+        let near = away.fold(f32::INFINITY, f32::min).sqrt();
+        near * if self.solid(p) { 1.0 } else { -1.0 }
+    }
+}
+
 /// The whole sheet, `beyond` metres past the arena's own edge on every side.
 pub fn mesh(arena: &Arena, beyond: f32) -> Mesh {
-    let (low, high) = arena.bounds();
-    let (low, high) = (low - beyond, high + beyond);
+    let (box_low, box_high) = arena.bounds();
+    // The rock does not end at the arena's edge: from there on out it is only ever deeper.
+    let edge = |p: Vec2| WALL - (p - box_low).min(box_high - p).min_element();
+    let (low, high) = (box_low - beyond, box_high + beyond);
     let size = ((high - low) / CELL).ceil();
     let (across, down) = (size.x as usize + 1, size.y as usize + 1);
     let square = |i: usize| low + Vec2::new((i % across) as f32, (i / across) as f32) * CELL;
+    let skin = Skin::of(arena);
     let mut depths = Vec::with_capacity(across * down);
     let mut skip = 0usize;
     for i in 0..across * down {
@@ -144,7 +209,7 @@ pub fn mesh(arena: &Arena, beyond: f32) -> Mesh {
             depths.push(last - CELL);
             continue;
         }
-        let d = arena.depth(square(i));
+        let d = skin.depth(square(i)).max(edge(square(i)));
         skip = if d > 6.0 {
             ((d - 5.0) / CELL) as usize
         } else {
@@ -184,7 +249,7 @@ pub fn mesh(arena: &Arena, beyond: f32) -> Mesh {
             let square = [a, a + 1, a + w + 1, a + w];
             let solid = square.map(|i| depths[i as usize] > 0.0);
             if solid.iter().any(|s| *s != solid[0]) {
-                cuts.split(&mut m, arena, square, &depths);
+                cuts.split(&mut m, arena, &skin, square, &depths);
                 continue;
             }
             // Split along the way that bends less, or ridges come out as saw teeth.
@@ -214,7 +279,14 @@ struct Cuts {
 }
 
 impl Cuts {
-    fn at(&mut self, m: &mut Mesh, arena: &Arena, a: u32, b: u32, depths: &[f32]) -> [u32; 2] {
+    fn at(
+        &mut self,
+        m: &mut Mesh,
+        arena: &Arena,
+        skin: &Skin,
+        (a, b): (u32, u32),
+        depths: &[f32],
+    ) -> [u32; 2] {
         let (a, b) = (a.min(b), a.max(b));
         *self.made.entry((a, b)).or_insert_with(|| {
             let (da, db) = (depths[a as usize], depths[b as usize]);
@@ -222,7 +294,7 @@ impl Cuts {
             let at = place(a).lerp(place(b), da / (da - db));
             // Toward the open, the way the rock's side faces.
             let e = CELL * 0.1;
-            let up = |v: Vec2| arena.depth(at + v * e) - arena.depth(at - v * e);
+            let up = |v: Vec2| skin.depth(at + v * e) - skin.depth(at - v * e);
             let out = -Vec2::new(up(Vec2::X), up(Vec2::Y)).normalize_or_zero();
             let normal = out.extend(0.45).normalize();
             [1.0, -1.0].map(|side| corner(m, arena, at.extend(0.0), normal, side * 1e-4))
@@ -230,7 +302,14 @@ impl Cuts {
     }
 
     /// Lays one square the edge goes through, each side of the edge a fan of its own.
-    fn split(&mut self, m: &mut Mesh, arena: &Arena, square: [u32; 4], depths: &[f32]) {
+    fn split(
+        &mut self,
+        m: &mut Mesh,
+        arena: &Arena,
+        skin: &Skin,
+        square: [u32; 4],
+        depths: &[f32],
+    ) {
         let solid = |i: u32| depths[i as usize] > 0.0;
         for (side, rock) in [(0, true), (1, false)] {
             let mut fan: Vec<u32> = Vec::with_capacity(6);
@@ -240,7 +319,7 @@ impl Cuts {
                     fan.push(a);
                 }
                 if solid(a) != solid(b) {
-                    fan.push(self.at(m, arena, a, b, depths)[side]);
+                    fan.push(self.at(m, arena, skin, (a, b), depths)[side]);
                 }
             }
             for k in 1..fan.len().saturating_sub(1) {
@@ -261,6 +340,18 @@ mod tests {
             assert!(height(p, 0.3) > 0.2 && height(p, -0.3) < -0.3);
             assert!(height(p, -4.0) < -1.5, "ships have room behind them");
         }
+    }
+
+    #[test]
+    fn rocks_laid_over_each_other_are_one() {
+        let laid = "rock 0 0 4 0 4 4 0 4\nrock 3 0 9 0 9 4 3 4\nstart 0 9\nball 0 8";
+        let arena = Arena::read(laid).expect("an arena");
+        let skin = Skin::of(&arena);
+        for x in [2.5, 3.0, 3.5, 4.0, 4.5] {
+            let depth = skin.depth(Vec2::new(x, 2.0));
+            assert!((depth - 2.0).abs() < 0.1, "{x}: {depth}");
+        }
+        assert!((skin.depth(Vec2::new(2.0, 5.0)) + 1.0).abs() < 1e-3);
     }
 
     #[test]

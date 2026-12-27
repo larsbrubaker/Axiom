@@ -139,6 +139,8 @@ pub struct Sim {
     kinds: Vec<Kind>,
     now: Now,
     starts: Vec<Vec2>,
+    /// Where the ball hangs until somebody flies.
+    hook: Vec2,
     zone: Outline,
     pub events: Vec<Event>,
 }
@@ -223,6 +225,7 @@ impl Sim {
                 rules: KeepAway::new(players),
             },
             starts,
+            hook: arena.ball,
             zone: arena.zone.clone(),
             events: Vec::new(),
         }
@@ -286,6 +289,10 @@ impl Sim {
         }
         for who in 0..self.now.ships.len() {
             self.fly(who, &before, &mut change);
+        }
+        let ball = self.now.ships.len();
+        if !self.now.rules.running && before[ball].at == self.hook && self.holder(0).is_none() {
+            change[ball] = -before[ball].v;
         }
         for (i, body) in self.bodies.iter().enumerate() {
             let turning = body_get_angular_velocity(&self.world, *body) * flight::SPIN_KEPT;
