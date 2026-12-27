@@ -12,10 +12,11 @@ use agg_gui::text::Font;
 use agg_gui::widget::Widget;
 use agg_gui::{Color, Size};
 use gfg_drive::Steer;
-use gfg_toy::{paint_toys, ToyRenderer, View};
+use gfg_toy::{paint_toys, Pace, Quality, ToyRenderer, View};
 use glam::Vec2;
 
 use crate::board::Room;
+use crate::cavern::{COARSE, FINE};
 use crate::console::Console;
 use crate::controller::Controller;
 use crate::hands::Finger;
@@ -39,6 +40,9 @@ pub struct State {
     pub controller: Option<Controller>,
     /// A menu is open over it: the game waits, though phones may still come and go.
     pub held: bool,
+    /// How well it is drawn, and what finds out how many pixels this device has time for.
+    pub quality: Quality,
+    pub pace: Option<Pace>,
     /// Seconds since the page or window opened.
     now: f64,
     size: Vec2,
@@ -70,9 +74,18 @@ impl State {
         }
     }
 
+    /// Whether it is drawn the way a phone can keep up with.
+    fn on_phone(&self) -> bool {
+        !self.quality.clear
+    }
+
     /// Runs on by a frame of `dt` seconds, and says what should be heard.
     pub fn advance(&mut self, dt: f32) -> Heard {
         self.now += f64::from(dt);
+        if let Some(pace) = &mut self.pace {
+            pace.frame(dt);
+            self.quality.share = pace.share();
+        }
         let mut fingers: Vec<Finger> = agg_gui::touch_points::active()
             .iter()
             .map(|t| Finger {
@@ -208,7 +221,9 @@ impl ArenaView {
         let scene = match state.borrow().controller {
             Some(_) => Scene::Console(Console::new(&mut renderer)),
             None => {
-                let parts = Parts::new(&state.borrow().session.arena, &mut renderer);
+                let state = state.borrow();
+                let cell = if state.on_phone() { COARSE } else { FINE };
+                let parts = Parts::new(&state.session.arena, &mut renderer, cell);
                 Scene::Arena(Box::new(parts))
             }
         };
@@ -258,6 +273,11 @@ impl Widget for ArenaView {
         if let Scene::Arena(set) = &mut self.scene {
             set.stand_in(&state.session.arena, &mut self.renderer.borrow_mut());
         }
+        // Coarser shadows, all of the arena's at once, for a phone.
+        let ground = match &self.scene {
+            Scene::Arena(_) if state.on_phone() => Some(state.session.arena.ground()),
+            _ => None,
+        };
         let (toy, lights) = match (&self.scene, &state.controller) {
             (Scene::Console(console), Some(c)) => console.toy(&c.shown(), aspect),
             (Scene::Arena(set), _) => (
@@ -272,6 +292,10 @@ impl Widget for ArenaView {
             let mut renderer = self.renderer.borrow_mut();
             renderer.set_views(vec![View { toy, place }]);
             renderer.set_lights(vec![lights]);
+            renderer.set_quality(Quality {
+                ground,
+                ..state.quality
+            });
         }
         if !paint_toys(ctx, &self.renderer, w, h) {
             ctx.set_fill_color(Color::rgba(0.04, 0.06, 0.09, 1.0));

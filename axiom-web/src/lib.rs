@@ -4,6 +4,8 @@
 //! done inside a tap are gfg-page's. `web/build.sh` builds this into `web/public/pkg`, which
 //! `web/src/main.js` loads.
 
+#[cfg(all(target_arch = "wasm32", feature = "lab"))]
+mod lab;
 #[cfg(target_arch = "wasm32")]
 mod sound;
 
@@ -20,6 +22,7 @@ mod browser {
     use axiom::controller::Controller;
     use axiom::heard::Tone;
     use axiom::view::{ArenaView, Shared, State};
+    use gfg_toy::{Pace, Quality};
     use wasm_bindgen::prelude::*;
     use web_time::Instant;
 
@@ -91,6 +94,19 @@ mod browser {
         let window = web_sys::window().ok_or("no window")?;
         let state = State::share();
         settle(&state, &window)?;
+        {
+            let mut state = state.borrow_mut();
+            let phone = gfg_page::is_phone(&window);
+            state.pace = Some(match phone {
+                true => Pace::phone(window.device_pixel_ratio() as f32),
+                false => Pace::full(),
+            });
+            if phone {
+                state.quality = Quality::PHONE;
+            }
+        }
+        #[cfg(feature = "lab")]
+        crate::lab::set(&mut state.borrow_mut(), &window.location().search()?);
         let voice = Rc::new(RefCell::new(None));
         let (in_tap, wanted) = (Rc::clone(&voice), Rc::clone(&state));
         gfg_page::on_tap(&window, move || {

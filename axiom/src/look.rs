@@ -40,16 +40,20 @@ pub fn toy(session: &Session, set: &Parts, aspect: f32) -> Toy {
     let color = |who| color(session.mode, who);
     let half = camera.eye.distance(camera.target) * (camera.fov_y / 2.0).tan();
     let mut parts = vec![
-        Part::new(set.cavern, Mat4::IDENTITY),
-        Part::new(set.fixed, Mat4::IDENTITY),
-        shining(Part::new(set.fixed_lights, Mat4::IDENTITY), srgb(CYAN), 1.2),
+        Part::still(set.cavern, Mat4::IDENTITY),
+        Part::still(set.fixed, Mat4::IDENTITY),
+        shining(
+            Part::still(set.fixed_lights, Mat4::IDENTITY),
+            srgb(CYAN),
+            1.2,
+        ),
     ];
     for (i, dock) in session.arena.pads.iter().enumerate() {
         let place = Mat4::from_translation(dock.at.extend(0.0));
-        parts.push(Part::new(set.dock, place));
+        parts.push(Part::still(set.dock, place));
         let (tint, bright) = seat(session, i);
         parts.push(shining(
-            Part::new(set.dock_lights, place),
+            Part::still(set.dock_lights, place),
             tint,
             0.35 + 0.65 * bright,
         ));
@@ -435,8 +439,8 @@ fn hazards(session: &Session, set: &Parts, parts: &mut Vec<Part>) {
     if let Some(hoop) = session.arena.hoop {
         let place = Mat4::from_translation(hoop.extend(0.0));
         let tint = rules.owner.map_or(cold(), |w| color(session.mode, w));
-        parts.push(Part::new(set.net, place));
-        parts.push(shining(Part::new(set.net_lights, place), tint, 1.3));
+        parts.push(Part::still(set.net, place));
+        parts.push(shining(Part::still(set.net_lights, place), tint, 1.3));
     }
     if let Some((points, tint)) = circle(session) {
         for (i, p) in points.iter().enumerate() {

@@ -245,6 +245,12 @@ impl Arena {
         rocks.chain(fixtures).chain(&self.rim)
     }
 
+    /// Its middle, and how far its corners are from that.
+    pub fn ground(&self) -> (Vec3, f32) {
+        let (low, high) = self.bounds();
+        (((low + high) / 2.0).extend(0.0), low.distance(high) / 2.0)
+    }
+
     /// The corners of a box round all the rock.
     pub fn bounds(&self) -> (Vec2, Vec2) {
         let all = self.rocks.iter().flatten();

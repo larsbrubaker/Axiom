@@ -21,6 +21,8 @@ pub struct Parts {
     /// The arena these stand in.
     arena: String,
     pub cavern: MeshId,
+    /// The side of the rock's squares.
+    cell: f32,
     /// The projectors, which stand still.
     pub fixed: MeshId,
     /// The lamps on them.
@@ -323,11 +325,12 @@ impl Parts {
         }
         let (fixed, lights) = fixtures(arena);
         self.arena = arena.name.clone();
-        self.cavern = renderer.add(cavern::mesh(arena, BEYOND));
+        self.cavern = renderer.add(cavern::mesh(arena, BEYOND, self.cell));
         (self.fixed, self.fixed_lights) = (renderer.add(fixed), renderer.add(lights));
     }
 
-    pub fn new(arena: &Arena, renderer: &mut ToyRenderer) -> Parts {
+    /// `cell` is how fine the rock is: `cavern::FINE` or `COARSE`.
+    pub fn new(arena: &Arena, renderer: &mut ToyRenderer, cell: f32) -> Parts {
         let (fixed, fixed_lights) = fixtures(arena);
         let (base, base_lights) = base::base();
         let (net, net_lights) = hazards::hoop();
@@ -347,7 +350,8 @@ impl Parts {
         );
         Parts {
             arena: arena.name.clone(),
-            cavern: renderer.add(cavern::mesh(arena, BEYOND)),
+            cavern: renderer.add(cavern::mesh(arena, BEYOND, cell)),
+            cell,
             fixed: renderer.add(fixed),
             fixed_lights: renderer.add(fixed_lights),
             dock: renderer.add(dock),

@@ -11,8 +11,10 @@ use glam::{Vec2, Vec3};
 
 use crate::arena::{inside, Arena, Outline, WALL};
 
-/// The sheet's squares, metres.
-const CELL: f32 = 0.17;
+/// The sheet's squares, metres: for a computer, and for a phone, which has not the time for as many
+/// nor the size to show them.
+pub const FINE: f32 = 0.17;
+pub const COARSE: f32 = 0.27;
 /// How far behind the ships the back wall is, and how far in front the rock stands.
 pub const BACK: f32 = -3.4;
 const FRONT: f32 = 0.9;
@@ -187,15 +189,15 @@ impl Skin<'_> {
     }
 }
 
-/// The whole sheet, `beyond` metres past the arena's own edge on every side.
-pub fn mesh(arena: &Arena, beyond: f32) -> Mesh {
+/// The whole sheet in squares of `cell`, `beyond` metres past the arena's own edge on every side.
+pub fn mesh(arena: &Arena, beyond: f32, cell: f32) -> Mesh {
     let (box_low, box_high) = arena.bounds();
     // The rock does not end at the arena's edge: from there on out it is only ever deeper.
     let edge = |p: Vec2| WALL - (p - box_low).min(box_high - p).min_element();
     let (low, high) = (box_low - beyond, box_high + beyond);
-    let size = ((high - low) / CELL).ceil();
+    let size = ((high - low) / cell).ceil();
     let (across, down) = (size.x as usize + 1, size.y as usize + 1);
-    let square = |i: usize| low + Vec2::new((i % across) as f32, (i / across) as f32) * CELL;
+    let square = |i: usize| low + Vec2::new((i % across) as f32, (i / across) as f32) * cell;
     let skin = Skin::of(arena);
     let mut depths = Vec::with_capacity(across * down);
     let mut skip = 0usize;
@@ -204,12 +206,12 @@ pub fn mesh(arena: &Arena, beyond: f32) -> Mesh {
         if skip > 0 && i % across != 0 {
             skip -= 1;
             let last: f32 = depths[i - 1];
-            depths.push(last - CELL);
+            depths.push(last - cell);
             continue;
         }
         let d = skin.depth(square(i)).max(edge(square(i)));
         skip = if d > 6.0 {
-            ((d - 5.0) / CELL) as usize
+            ((d - 5.0) / cell) as usize
         } else {
             0
         };
@@ -222,7 +224,7 @@ pub fn mesh(arena: &Arena, beyond: f32) -> Mesh {
     for i in 0..across * down {
         let (x, y) = (i % across, i / across);
         let z = |x: usize, y: usize| heights[y * across + x];
-        let slope = |a: f32, b: f32, steps: usize| (b - a) / (steps as f32 * CELL);
+        let slope = |a: f32, b: f32, steps: usize| (b - a) / (steps as f32 * cell);
         let (l, r) = (x.saturating_sub(1), (x + 1).min(across - 1));
         let (b, t) = (y.saturating_sub(1), (y + 1).min(down - 1));
         let normal = Vec3::new(
@@ -291,7 +293,7 @@ impl Cuts {
             let place = |i: u32| Vec3::from(m.vertices[i as usize].pos).truncate();
             let at = place(a).lerp(place(b), da / (da - db));
             // Toward the open, the way the rock's side faces.
-            let e = CELL * 0.1;
+            let e = FINE * 0.1;
             let up = |v: Vec2| skin.depth(at + v * e) - skin.depth(at - v * e);
             let out = -Vec2::new(up(Vec2::X), up(Vec2::Y)).normalize_or_zero();
             let normal = out.extend(0.45).normalize();
@@ -354,7 +356,7 @@ mod tests {
 
     #[test]
     fn the_sheet_is_whole_and_not_too_big_for_a_phone() {
-        let m = mesh(&Arena::round_one(), 4.0);
+        let m = mesh(&Arena::round_one(), 4.0, FINE);
         assert!(m
             .vertices
             .iter()

@@ -15,6 +15,10 @@ wasm-opt = false
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+# `?lab=…` on the address plays by itself, for `lab.rs`. Never in a release.
+lab = []
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 axiom = { workspace = true }
 agg-gui = { workspace = true }
@@ -22,6 +26,7 @@ agg-gui-web-shell = { workspace = true, features = ["webgpu", "webgl"] }
 agg-gui-wgpu = { workspace = true, features = ["webgl"] }
 gfg-pad = { workspace = true }
 gfg-page = { workspace = true }
+gfg-toy = { workspace = true }
 wasm-bindgen = { workspace = true }
 web-sys = { version = "0.3", features = ["Location", "Window"] }
 web-time = { workspace = true }
