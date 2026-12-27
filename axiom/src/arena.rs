@@ -66,9 +66,28 @@ pub struct Arena {
     pub gates: Vec<Fixture>,
     /// The two ends of the hoop's rim, as it is cut by the ships' plane.
     pub(crate) rim: Vec<Outline>,
+    /// The rock all round it, where whatever is open runs out of level: four slabs.
+    pub(crate) ends: Vec<Outline>,
     pub zone: Outline,
     pub ring: Option<Vec2>,
     pub lights: Vec<Light>,
+}
+
+/// All of a cavern is rock this near its outer edge, drawn and solid.
+pub const WALL: f32 = 2.5;
+
+/// The slabs round a box: from `WALL` inside it to well outside.
+fn ends(low: Vec2, high: Vec2) -> Vec<Outline> {
+    const THICK: f32 = 12.0;
+    let (l, h) = (low + WALL, high - WALL);
+    let (out_l, out_h) = (l - THICK, h + THICK);
+    let slab = |a: Vec2, b: Vec2| vec![a, Vec2::new(b.x, a.y), b, Vec2::new(a.x, b.y)];
+    vec![
+        slab(out_l, Vec2::new(l.x, out_h.y)),
+        slab(Vec2::new(h.x, out_l.y), out_h),
+        slab(out_l, Vec2::new(out_h.x, l.y)),
+        slab(Vec2::new(out_l.x, h.y), out_h),
+    ]
 }
 
 const ROUND_ONE: &str = include_str!("../levels/round_one.arena");
@@ -210,6 +229,8 @@ impl Arena {
                 _ => return Err(wrong("no such thing")),
             }
         }
+        let (low, high) = arena.bounds();
+        arena.ends = ends(low, high);
         match () {
             _ if arena.rocks.is_empty() => Err("a level needs rock".into()),
             _ if arena.starts.is_empty() => Err("a level needs somewhere to start".into()),
@@ -217,10 +238,11 @@ impl Arena {
         }
     }
 
-    /// Every solid outline: rock, pads, lamps and a hoop's rim.
+    /// Every solid outline: rock, the slabs round it, pads, lamps and a hoop's rim.
     pub fn solids(&self) -> impl Iterator<Item = &Outline> {
         let fixtures = self.pads.iter().chain(&self.lamps).map(|f| &f.outline);
-        self.rocks.iter().chain(fixtures).chain(&self.rim)
+        let rocks = self.rocks.iter().chain(&self.ends);
+        rocks.chain(fixtures).chain(&self.rim)
     }
 
     /// The corners of a box round all the rock.

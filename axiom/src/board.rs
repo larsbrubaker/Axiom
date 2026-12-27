@@ -55,16 +55,18 @@ struct Rows {
     name: f32,
 }
 
-/// A wide screen has less height, and the missions are a row more: closer together there.
-fn spacing(session: &Session, size: Vec2, u: f32) -> Rows {
+/// A wide screen has less height for them.
+fn spacing(session: &Session, size: Vec2, touch: bool, u: f32) -> Rows {
+    /// The least a thumb can hit, and how near the next may be.
+    const THUMB: (f32, f32) = (34.0, 6.0);
     let (lead, high, gap, name) = match session.mode.mission() {
-        Some(_) if size.x > size.y => (22.0, 34.0, 8.0, 32.0),
+        Some(_) if size.x > size.y => (22.0, 38.0, 10.0, 40.0),
         _ => (26.0, 40.0, 12.0, 46.0),
     };
     Rows {
         lead: lead * u,
-        high: high * u,
-        gap: gap * u,
+        high: (high * u).max(if touch { THUMB.0 } else { 0.0 }),
+        gap: (gap * u).max(if touch { THUMB.1 } else { 0.0 }),
         name: name * u,
     }
 }
@@ -130,7 +132,7 @@ fn layout(session: &Session, size: Vec2, room: Room) -> (Vec<Button<Action>>, f3
     let mut u = scale(size);
     loop {
         let all = buttons_at(session, size, room, u);
-        let (p, r) = (places(size, room, u), spacing(session, size, u));
+        let (p, r) = (places(size, room, u), spacing(session, size, room.touch, u));
         let (_, name) = heading(&all, &p, &r, u);
         if name + r.name * 0.74 <= p.top || u < 0.3 {
             return (all, u);
@@ -154,8 +156,10 @@ fn buttons_at(session: &Session, size: Vec2, room: Room, u: f32) -> Vec<Button<A
     let last = Pilot::Here(setup.people.max(1) - 1);
     let pilots = session.crew.pilots.iter();
     let change = match pilots.clone().position(|p| *p == last) {
-        // Which mission is a grid of its own.
-        _ if session.mode.mission().is_some() => None,
+        // The missions have a grid of their own, in place of the games.
+        _ if session.mode.mission().is_some() => {
+            Some((Action::Play(Mode::default()), "Games".into(), false))
+        }
         _ if !session.mode.is_teams() => Some(rivals),
         Some(ship) => {
             let words = match setup.people {
@@ -170,11 +174,8 @@ fn buttons_at(session: &Session, size: Vec2, room: Room, u: f32) -> Vec<Button<A
         }
         None => None,
     };
-    let mine = session
-        .mode
-        .mission()
-        .map_or(Mode::Mine(0), |_| session.mode);
-    let modes: Vec<_> = (Mode::GAMES.into_iter().chain([mine]))
+    let modes: Vec<_> = (Mode::GAMES.into_iter().chain([Mode::Mine(0)]))
+        .filter(|_| session.mode.mission().is_none())
         .map(|m| (Action::Play(m), m.short().to_string(), m == session.mode))
         .collect();
     let steers = STEERS.map(|(steer, name, _)| {
@@ -200,10 +201,10 @@ fn buttons_at(session: &Session, size: Vec2, room: Room, u: f32) -> Vec<Button<A
     } else {
         3
     };
-    rows.extend(modes.chunks(across).rev().map(<[_]>::to_vec));
+    rows.extend(modes.chunks(across.max(1)).rev().map(<[_]>::to_vec));
     let Rows {
         lead, high, gap, ..
-    } = spacing(session, size, u);
+    } = spacing(session, size, room.touch, u);
     let mut out = Vec::new();
     for (row, all) in rows.into_iter().enumerate() {
         let n = all.len() as f32;
@@ -227,7 +228,7 @@ fn buttons_at(session: &Session, size: Vec2, room: Room, u: f32) -> Vec<Button<A
             session,
             (p.cx, above + gap),
             p.wide,
-            (u, high.min(38.0 * u)),
+            (u, high * 1.15, gap),
         ));
     }
     out
@@ -239,17 +240,19 @@ fn missions(
     session: &Session,
     foot: (f32, f32),
     wide: f32,
-    (u, high): (f32, f32),
+    (u, high, gap): (f32, f32, f32),
 ) -> Vec<Button<Action>> {
-    let gap = 8.0 * u;
     let all = MISSIONS.len();
-    let across = if wide > all as f32 * 48.0 * u {
+    let across = if wide > all as f32 * (48.0 * u).max(44.0) {
         all
     } else {
         all / 2
     };
     let rows = all.div_ceil(across);
-    let one = Vec2::new(((wide + gap) / across as f32 - gap).min(54.0 * u), high);
+    let one = Vec2::new(
+        ((wide + gap) / across as f32 - gap).min((60.0 * u).max(46.0)),
+        high,
+    );
     let left = foot.0 - (across as f32 * (one.x + gap) - gap) / 2.0;
     let button = |(i, mission): (usize, &Mission)| {
         let mode = Mode::Mine(i as u8);
@@ -272,7 +275,7 @@ fn missions(
 
 pub fn draw(ctx: &mut dyn DrawCtx, session: &Session, size: Vec2, room: Room) {
     let (all, u) = layout(session, size, room);
-    let (p, r) = (places(size, room, u), spacing(session, size, u));
+    let (p, r) = (places(size, room, u), spacing(session, size, room.touch, u));
     let (y, title) = heading(&all, &p, &r, u);
     text(ctx, session.mode.how(), (p.cx, y), 16.0 * u, p.wide, PAPER);
     let name = session.mode.title();
@@ -374,6 +377,9 @@ mod tests {
             session.act(Action::Play(mode));
             for (x, y) in [
                 (390.0, 844.0),
+                (390.0, 664.0),
+                (320.0, 568.0),
+                (667.0, 320.0),
                 (844.0, 390.0),
                 (975.0, 1127.0),
                 (1000.0, 1000.0),
@@ -389,6 +395,8 @@ mod tests {
                     let p = places(size, room, u);
                     for (i, b) in all.iter().enumerate() {
                         let end = b.at + b.size;
+                        let small = b.size.cmplt(Vec2::new(40.0, 33.0)).any();
+                        assert!(!touch || !small, "{mode:?} {size}: {} for a thumb", b.size);
                         assert!(
                             b.at.x >= 0.0 && end.x <= x && end.y < p.top,
                             "{mode:?} {size}"

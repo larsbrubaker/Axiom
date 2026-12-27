@@ -530,14 +530,41 @@ mod tests {
         assert_eq!(sim.rules().scores.iter().max(), Some(&3));
     }
 
+    /// Over many matches, each begun a little differently: any one of them is mostly luck.
     #[test]
     fn bots_blow_each_other_up() {
-        let (sim, events) = game(Mode::Bombs);
-        let out = events.iter().filter(|e| matches!(e, Event::Out { .. }));
-        let own = |e: &&Event| matches!(e, Event::Out { who, by } if *by == Some(*who));
-        let (out, own) = (out.clone().count(), out.filter(own).count());
+        let arena = Arena::of(Mode::Bombs);
+        let play = |k: usize| {
+            let (mut sim, mut bots) = (Sim::new(&arena, Mode::Bombs, 4), Bots::new(&arena));
+            let at = sim.ship(k % 4).at;
+            let nudge = Vec2::new(0.01 * k as f32, 0.3);
+            sim.place(k % 4, at + nudge, Vec2::ZERO);
+            let (mut out, mut own) = (0, 0);
+            while !sim.rules().is_over() {
+                assert!(sim.tick() < 300 * HZ, "a game of bots ends");
+                let hands: Vec<Command> = (0..4).map(|i| bots.fly(&sim, i)).collect();
+                sim.step(&hands);
+                for event in &sim.events {
+                    if let Event::Out { who, by } = event {
+                        out += 1;
+                        own += usize::from(*by == Some(*who));
+                    }
+                }
+            }
+            assert!(out > 8, "{out} out in match {k}");
+            let most = sim.rules().scores.iter().max();
+            (out, own, *most.expect("somebody played"))
+        };
+        let play = &play;
+        let all: Vec<(usize, usize, u32)> = std::thread::scope(|s| {
+            let all: Vec<_> = (0..16).map(|k| s.spawn(move || play(k))).collect();
+            let all = all.into_iter();
+            all.map(|t| t.join().expect("it played")).collect()
+        });
+        let (out, own) = all.iter().fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+        let most: u32 = all.iter().map(|m| m.2).sum();
+        assert!(most > 4 * 16, "the best score {most} in all");
         println!("{out} out, {own} by their own");
-        assert!(out > 8 && own * 3 < out, "{own} of {out}");
-        assert!(sim.rules().scores.iter().max() > Some(&4));
+        assert!(own * 3 < out, "{own} of {out}");
     }
 }

@@ -319,3 +319,47 @@ fn a_bomb_puts_a_ship_out_and_it_comes_back_to_its_dock() {
     );
     assert!(sim.rules().lots[0].hung, "and there is another bomb");
 }
+
+/// Held one way for twelve seconds from every pad and a grid of open places, in every
+/// game, with every gate open: nobody gets past what is drawn as rock.
+#[test]
+fn no_level_has_a_way_out() {
+    let ways = [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)];
+    let more = [(0.8, 0.6), (-0.8, 0.6), (0.8, -0.6), (-0.8, -0.6)];
+    let fly = |mode: Mode| -> Vec<String> {
+        let mut arena = Arena::of(mode);
+        arena.gates.clear();
+        let (low, high) = arena.bounds();
+        let mut out = Vec::new();
+        // Along the middle and just inside the box, wherever a ship fits.
+        let steps = |a: f32, b: f32| (1..12).map(move |i| a + (b - a) * i as f32 / 12.0);
+        let mut places = arena.starts.clone();
+        for x in steps(low.x, high.x) {
+            places.extend(steps(low.y, high.y).map(|y| Vec2::new(x, y)));
+        }
+        let fits = |p: &Vec2| arena.solids().all(|s| axiom::arena::depth(s, *p) < -0.7);
+        for at in places.into_iter().filter(fits) {
+            for (x, y) in ways.into_iter().chain(more) {
+                let mut sim = Sim::new(&arena, mode, 1);
+                sim.place(0, at, Vec2::ZERO);
+                run(&mut sim, 720, &[hand(x, y, false)]);
+                let end = sim.ship(0).at;
+                // Out of play it waits far away, which is not getting out.
+                let away = sim.rules().is_over() || end.x > 300.0;
+                let past = end.cmplt(low + 2.4).any() || end.cmpgt(high - 2.4).any();
+                if past && !away {
+                    out.push(format!("{} from {at} by {x},{y}: {end}", mode.title()));
+                    break;
+                }
+            }
+        }
+        out.truncate(2);
+        out
+    };
+    let out: Vec<String> = std::thread::scope(|s| {
+        let all: Vec<_> = Mode::all().map(|m| s.spawn(move || fly(m))).collect();
+        let all = all.into_iter();
+        all.flat_map(|t| t.join().expect("it flew")).collect()
+    });
+    assert!(out.is_empty(), "{out:#?}");
+}

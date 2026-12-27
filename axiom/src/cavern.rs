@@ -9,15 +9,13 @@ use std::collections::HashMap;
 use gfg_toy::{Material, Mesh};
 use glam::{Vec2, Vec3};
 
-use crate::arena::{inside, Arena, Outline};
+use crate::arena::{inside, Arena, Outline, WALL};
 
 /// The sheet's squares, metres.
 const CELL: f32 = 0.17;
 /// How far behind the ships the back wall is, and how far in front the rock stands.
 pub const BACK: f32 = -3.4;
 const FRONT: f32 = 0.9;
-/// All of a cavern is rock this near its outer edge.
-const WALL: f32 = 2.5;
 
 fn hash(x: i32, y: i32) -> f32 {
     let mut h = (x as u32).wrapping_mul(0x9E37_79B1) ^ (y as u32).wrapping_mul(0x85EB_CA77);

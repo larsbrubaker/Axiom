@@ -2,7 +2,7 @@
 //! moves, lit by a cold, low sun, with beams, flames and the ball bright in it.
 
 use gfg_scene::srgb;
-use gfg_toy::{Ball, Glow, Lamp, Lights, Part, Toy};
+use gfg_toy::{Ball, Glow, Lamp, Lights, Part, Toy, MOST_LAMPS};
 use glam::{Mat4, Quat, Vec2, Vec3};
 
 use crate::cavern::BACK;
@@ -239,6 +239,12 @@ pub fn lights(session: &Session) -> Lights {
     l.glows = glows;
     works::lights(session, &mut l);
     den::lights(session, &mut l);
+    if l.lamps.len() > MOST_LAMPS {
+        // Those whose light comes nearest to the middle of the picture. The first are drawn.
+        let middle = session.camera().target;
+        let far = |lamp: &Lamp| lamp.at.distance(middle) - lamp.reach;
+        l.lamps.sort_by(|a, b| far(a).total_cmp(&far(b)));
+    }
     l
 }
 

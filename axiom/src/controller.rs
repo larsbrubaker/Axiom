@@ -12,6 +12,7 @@ use crate::console::{places, Shown};
 use crate::hands::{circle, push, touches, Finger};
 use crate::heard::{Heard, Tone};
 use crate::hud::{text, unit, Button, CYAN, HOT, PAPER};
+use crate::mission::MISSIONS;
 use crate::mode::Mode;
 use crate::run::{ink, Looks};
 use crate::sim::Command;
@@ -34,6 +35,8 @@ pub enum Press {
     Bots,
     /// Another game.
     Play(Mode),
+    /// Every mission to pick from, or away with them.
+    Missions,
     /// Over to the other side.
     Side,
 }
@@ -43,6 +46,8 @@ pub struct Controller {
     pad: Option<Pad>,
     steering: Steering,
     picked: bool,
+    /// Whether it is showing every mission to pick from.
+    missions: bool,
     face: Face,
     hand: (Vec2, bool),
     /// What a tool holds this phone's hand to, in place of its fingers.
@@ -77,6 +82,7 @@ impl Controller {
             pad,
             steering: Steering::new(Steer::Tilt),
             picked: false,
+            missions: false,
             face: Face::default(),
             hand: (Vec2::ZERO, false),
             held: None,
@@ -201,7 +207,14 @@ impl Controller {
             }
             Press::Go => ToGame::Go,
             Press::Bots => ToGame::Bots,
-            Press::Play(mode) => ToGame::Play(mode),
+            Press::Missions => {
+                self.missions = !self.missions;
+                return;
+            }
+            Press::Play(mode) => {
+                self.missions = false;
+                ToGame::Play(mode)
+            }
             Press::Side => ToGame::Side,
         };
         if let Some(pad) = &mut self.pad {
@@ -232,6 +245,9 @@ impl Controller {
                     edge: None,
                 })
                 .collect();
+        }
+        if self.is_choosing() {
+            return self.missions(size);
         }
         let edge = 12.0 * u;
         // Upright, four fit in a row.
@@ -280,7 +296,10 @@ impl Controller {
                 Some(_) => "Next mission",
                 None => "Next game",
             };
-            let game = Press::Play(next);
+            let (game, onward) = match (self.face.stage, self.face.mode) {
+                (Stage::Lobby, Mode::Mine(_)) => (Press::Missions, "Missions"),
+                _ => (Press::Play(next), onward),
+            };
             // Sideways, the plaque has the middle.
             if size.x > size.y {
                 let (x, y) = ((size.x - one.x) / 2.0, size.y * 0.42);
@@ -293,6 +312,54 @@ impl Controller {
             }
         }
         out
+    }
+
+    /// Whether every mission is there to pick from: only between games down the mine.
+    fn is_choosing(&self) -> bool {
+        let mine = self.face.mode.mission().is_some() && self.face.ship.is_some();
+        self.missions && mine && self.face.stage == Stage::Lobby && self.trouble().is_none()
+    }
+
+    /// Every mission by its number, and the way back.
+    fn missions(&self, size: Vec2) -> Vec<Button<Press>> {
+        let u = unit(size);
+        let gap = 10.0 * u;
+        // Sideways, the ship has the left.
+        let (from, across) = match size.y > size.x {
+            true => (0.0, 4),
+            false => (size.x * 0.38, 6),
+        };
+        let rows = MISSIONS.len().div_ceil(across);
+        let room = size.x - from - 2.0 * gap;
+        let wide = ((room + gap) / across as f32 - gap).min(84.0 * u);
+        let one = Vec2::new(wide, 48.0 * u);
+        let left = from + gap + (room - across as f32 * (wide + gap) + gap) / 2.0;
+        let foot = size.y * 0.24;
+        let button = |i: usize| {
+            let mode = Mode::Mine(i as u8);
+            let (row, column) = (rows - 1 - i / across, i % across);
+            Button {
+                at: Vec2::new(
+                    left + column as f32 * (wide + gap),
+                    foot + row as f32 * (one.y + gap),
+                ),
+                size: one,
+                action: Press::Play(mode),
+                words: (i + 1).to_string(),
+                lit: mode == self.face.mode,
+                edge: None,
+            }
+        };
+        let mut all: Vec<_> = (0..MISSIONS.len()).map(button).collect();
+        all.push(Button {
+            at: Vec2::new(left, foot - one.y - gap),
+            size: Vec2::new(2.0 * wide + gap, one.y),
+            action: Press::Missions,
+            words: "Back".into(),
+            lit: false,
+            edge: None,
+        });
+        all
     }
 
     /// Why this phone is not flying a ship, and what to do about it.
@@ -328,7 +395,7 @@ impl Controller {
             holds: self.face.holds,
             bonus: self.face.bonus,
             seconds: self.seconds,
-            asking: !self.picked,
+            asking: !self.picked || self.is_choosing(),
         }
     }
 
@@ -337,6 +404,17 @@ impl Controller {
         let u = unit(size);
         for b in self.buttons(size) {
             b.draw(ctx, u);
+        }
+        if self.picked && self.is_choosing() {
+            let all = self.buttons(size);
+            let (first, last) = (&all[0], &all[MISSIONS.len() - 1]);
+            let wide = last.at.x + last.size.x - first.at.x;
+            let at = (
+                first.at.x + wide / 2.0,
+                first.at.y + first.size.y + 18.0 * u,
+            );
+            text(ctx, "Pick a mission", at, 24.0 * u, wide, PAPER);
+            return;
         }
         let trouble = self.trouble();
         if !self.picked {
@@ -421,5 +499,50 @@ impl Controller {
 
     fn place(&self) -> &'static str {
         ["1st", "2nd", "3rd", "4th"][usize::from(self.face.ahead).min(3)]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_phone_can_pick_any_mission() {
+        let face = Face {
+            mode: Mode::Mine(0),
+            stage: Stage::Lobby,
+            ship: Some(0),
+            ..Face::default()
+        };
+        for size in [
+            (390.0, 664.0),
+            (320.0, 568.0),
+            (667.0, 320.0),
+            (844.0, 390.0),
+        ] {
+            let size = Vec2::from(size);
+            let mut phone = Controller::told(face, Some(Steer::Swipe));
+            let opens = phone.buttons(size);
+            assert!(opens.iter().any(|b| b.action == Press::Missions));
+            phone.press(Press::Missions);
+            let all = phone.buttons(size);
+            for (i, b) in all.iter().enumerate() {
+                let end = b.at + b.size;
+                assert!(
+                    b.at.cmpge(Vec2::ZERO).all() && end.cmple(size).all(),
+                    "{size}"
+                );
+                assert!(b.size.min_element() >= 34.0, "{size}: {}", b.size);
+                let over =
+                    |o: &Button<Press>| b.at.cmplt(o.at + o.size).all() && o.at.cmplt(end).all();
+                assert!(!all[i + 1..].iter().any(over), "{size}: two overlap");
+            }
+            for i in 0..MISSIONS.len() {
+                let play = Press::Play(Mode::Mine(i as u8));
+                assert!(all.iter().any(|b| b.action == play), "mission {i}");
+            }
+            phone.press(Press::Play(Mode::Mine(11)));
+            assert!(phone.buttons(size).iter().any(|b| b.action == Press::Go));
+        }
     }
 }

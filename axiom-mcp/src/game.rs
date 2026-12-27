@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use agg_gui::event::{Key, Modifiers, MouseButton};
 use agg_gui::App;
 use axiom::board::STEERS;
-use axiom::controller::Controller;
+use axiom::controller::{Controller, Press};
 use axiom::crew::SHIPS;
 use axiom::flight::HZ;
 use axiom::mode::Mode;
@@ -268,6 +268,9 @@ impl Game {
         let mut phone = Controller::told(face, steer.map(|s| s.0));
         let push = numbers::<2>(v, "push")?.unwrap_or_default();
         phone.held = Some((push.into(), is("button")));
+        if is("missions") {
+            phone.press(Press::Missions);
+        }
         let size = size(v)?;
         let view = Vec2::new(size[0] as f32, size[1] as f32);
         for i in 0..HZ {
