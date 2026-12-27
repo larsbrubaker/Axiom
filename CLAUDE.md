@@ -8,10 +8,14 @@ README.md says how to run it and what each crate is. The design and its open que
 - **The simulation is deterministic.** `sim` and all it uses run at 60 ticks a second on
   whole-number commands: no wall clock, no `std` trigonometry, nothing random. The same commands give
   the same game natively and in a browser, and it can be saved, restored and replayed. What is
-  only seen or heard (`run`'s camera and sparks, `look`, `cavern`, `hud`, `heard`) stays out of it.
+  only seen or heard (`shown`, `frame`, `look`, `cavern`, `hud`, `heard`) stays out of it.
 - **Phones send whole-number commands; the big screen decides.** `wire` is what is said, `party` the
   game's end, `controller` the phone's, `crew` who flies which ship. A phone draws only what it is told,
   so `axiom-mcp`'s `phone` can picture its console with no room. Change `wire`, and raise its `VERSION`.
+- **Friends online run the whole game on every device**, on nothing but everyone's commands: that is
+  `gfg-net`, in the engine, for every game, and `net` is this game's part of it. Fix what is wrong with
+  playing online there, not here. It rests on the simulation being the same to the last bit
+  everywhere: `scripts/same.mjs` checks that, and `tests/friends.rs` plays it over a bad connection.
 - **Never pick a steering for anyone.** Tilt, swipe and stick are each somebody's favourite.
 - **The feel is the original's.** `flight` and `grapple` carry Hailey's own constants (100 of its units
   are a metre). Change one only on purpose, and say so where it is.

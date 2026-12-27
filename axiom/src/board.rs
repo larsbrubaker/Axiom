@@ -4,6 +4,7 @@
 use agg_gui::draw_ctx::DrawCtx;
 use agg_gui::Color;
 use gfg_drive::Steer;
+use gfg_pad::qr::QrCode;
 use glam::Vec2;
 
 use crate::brief::metal;
@@ -11,7 +12,6 @@ use crate::crew::Pilot;
 use crate::hud::{plate, text, unit, Button, CYAN, INK, PAPER, SHADE};
 use crate::mission::{Mission, MISSIONS};
 use crate::mode::Mode;
-use crate::party::Party;
 use crate::run::{Action, Session};
 
 /// How far up the picture the words and buttons begin, clear of the docks.
@@ -35,11 +35,22 @@ pub const STEERS: [(Steer, &str, &str); 3] = [
     ),
 ];
 
-/// What of the screen the picture needs told: fingers steer it, or phones may join.
+/// What of the screen the picture needs told: fingers steer it, or others may join through it.
 #[derive(Clone, Copy)]
 pub struct Room<'a> {
     pub touch: bool,
-    pub party: Option<&'a Party>,
+    pub door: Option<Door<'a>>,
+}
+
+/// The way into the room this screen has open.
+#[derive(Clone, Copy)]
+pub struct Door<'a> {
+    /// What a phone's camera reads.
+    pub code: &'a QrCode,
+    /// Whether it can be found now.
+    pub open: bool,
+    /// What scanning it does.
+    pub words: &'static str,
 }
 
 /// How big this screen's words are: a wide one has less height for them.
@@ -89,7 +100,7 @@ fn places(size: Vec2, room: Room, u: f32) -> Places {
         top: size.y - 4.0 * u,
         code: None,
     };
-    if room.party.is_none() {
+    if room.door.is_none() {
         return whole;
     }
     let edge = 20.0 * u;
@@ -152,8 +163,12 @@ fn buttons_at(session: &Session, size: Vec2, room: Room, u: f32) -> Vec<Button<A
         format!("{} rival{several}", setup.bots),
         false,
     );
+    let online = session.net.online;
     // Two sides are always full: there it is which to be on. The last person here changes.
-    let last = Pilot::Here(setup.people.max(1) - 1);
+    let last = match online {
+        Some(color) => Pilot::Phone(color),
+        None => Pilot::Here(setup.people.max(1) - 1),
+    };
     let pilots = session.crew.pilots.iter();
     let change = match pilots.clone().position(|p| *p == last) {
         // The missions have a grid of their own, in place of the games.
@@ -163,7 +178,9 @@ fn buttons_at(session: &Session, size: Vec2, room: Room, u: f32) -> Vec<Button<A
         _ if !session.mode.is_teams() => Some(rivals),
         Some(ship) => {
             let words = match setup.people {
-                1 => format!("{} side", session.mode.name(session.mode.side(ship))),
+                n if n == 1 || online.is_some() => {
+                    format!("{} side", session.mode.name(session.mode.side(ship)))
+                }
                 _ => {
                     let first = pilots.clone().position(|p| *p == Pilot::Here(0));
                     let with = first.is_some_and(|f| f % 2 == ship % 2);
@@ -174,24 +191,48 @@ fn buttons_at(session: &Session, size: Vec2, room: Room, u: f32) -> Vec<Button<A
         }
         None => None,
     };
+    let asks = online.is_some() && room.touch && !session.hands.picked;
     let modes: Vec<_> = (Mode::GAMES.into_iter().chain([Mode::Mine(0)]))
-        .filter(|_| session.mode.mission().is_none())
+        .filter(|_| session.mode.mission().is_none() && !asks)
         .map(|m| (Action::Play(m), m.short().to_string(), m == session.mode))
         .collect();
     let steers = STEERS.map(|(steer, name, _)| {
         let on = session.hands.picked && session.hands.steer() == steer;
         (Action::Steer(steer), name.to_string(), on)
     });
+    let friends = (session.meets && !session.waiting && online.is_none())
+        .then(|| (Action::Friends, "Friends online".to_string(), false));
+    // With friends there is no room for all the ways to steer: the one that is on leads to the next.
+    let on = STEERS
+        .iter()
+        .position(|s| s.0 == session.hands.steer())
+        .unwrap_or(0);
+    let other = (online.is_some() && room.touch).then(|| {
+        let next = STEERS[(on + 1) % STEERS.len()].0;
+        (Action::Steer(next), STEERS[on].1.to_string(), false)
+    });
+    let change = change.into_iter().chain(friends).chain(other);
     // From the lowest row up.
-    let first: Vec<(Action, String, bool)> = if session.waiting {
+    let first: Vec<(Action, String, bool)> = if asks {
+        steers.to_vec()
+    } else if online.is_some() {
+        vec![
+            (Action::Again, "Start".into(), true),
+            (Action::Send, "Send the link".into(), false),
+            (Action::Leave, "Leave".into(), false),
+        ]
+    } else if session.waiting {
         vec![(Action::Again, "Start".into(), true)]
     } else if room.touch {
         steers.to_vec()
     } else {
         vec![(Action::People, format!("{} here", setup.people), false)]
     };
-    let mut rows = match room.touch && !session.waiting && size.x < size.y {
-        true => vec![first, change.into_iter().collect()],
+    let upright = room.touch && size.x < size.y;
+    let mut rows = match upright && (!session.waiting || online.is_some()) {
+        // One thing at a time: first how they steer.
+        _ if asks => vec![vec![(Action::Leave, "Leave".into(), false)], first],
+        true => vec![first, change.collect()],
         false => vec![first.into_iter().chain(change).collect::<Vec<_>>()],
     };
     let p = places(size, room, u);
@@ -222,7 +263,7 @@ fn buttons_at(session: &Session, size: Vec2, room: Room, u: f32) -> Vec<Button<A
             });
         }
     }
-    if session.mode.mission().is_some() {
+    if session.mode.mission().is_some() && !asks {
         let above = out.iter().map(|b| b.at.y + b.size.y).fold(p.foot, f32::max);
         out.extend(missions(
             session,
@@ -273,6 +314,39 @@ fn missions(
     MISSIONS.iter().enumerate().map(button).collect()
 }
 
+/// How to steer, across the middle: for a friend whose game began before they said.
+pub fn steer_row(size: Vec2, u: f32) -> Vec<Button<Action>> {
+    let gap = 12.0 * u;
+    let one = Vec2::new(
+        (132.0 * u).min((size.x * 0.92 + gap) / 3.0 - gap),
+        (44.0 * u).max(40.0),
+    );
+    let left = (size.x - 3.0 * one.x - 2.0 * gap) / 2.0;
+    let button = |(i, (steer, name, _)): (usize, (Steer, &str, &str))| Button {
+        at: Vec2::new(left + i as f32 * (one.x + gap), size.y * 0.5 - 60.0 * u),
+        size: one,
+        action: Action::Steer(steer),
+        words: name.into(),
+        lit: false,
+        edge: None,
+    };
+    STEERS.into_iter().enumerate().map(button).collect()
+}
+
+/// What to say to someone who waits in the docks with friends.
+fn gathered(session: &Session) -> String {
+    let people = session.setup.people;
+    let ship = session
+        .mine()
+        .map(|i| session.mode.name(session.mode.side(i)));
+    match (session.sent, people, ship) {
+        (true, ..) => "Link copied. Send it to your friends.".into(),
+        (_, 0 | 1, _) => "Send your friends the link. Up to four can fly.".into(),
+        (_, n, Some(ship)) => format!("{n} players in. You are {ship}. Any of you can start."),
+        (_, n, None) => format!("{n} players in. Any of you can start."),
+    }
+}
+
 pub fn draw(ctx: &mut dyn DrawCtx, session: &Session, size: Vec2, room: Room) {
     let (all, u) = layout(session, size, room);
     let (p, r) = (places(size, room, u), spacing(session, size, room.touch, u));
@@ -282,6 +356,10 @@ pub fn draw(ctx: &mut dyn DrawCtx, session: &Session, size: Vec2, room: Room) {
     text(ctx, name, (p.cx, title), r.name, p.wide, CYAN);
     let phones = session.crew.phones.len();
     let hint = match (session.waiting, room.touch, session.setup.people) {
+        (_, true, _) if session.net.online.is_some() && !session.hands.picked => {
+            "Pick how you steer.".into()
+        }
+        (true, ..) if session.net.online.is_some() => gathered(session),
         (true, ..) if phones == 1 => "1 phone in. Its engine is lit: press Start.".to_string(),
         (true, ..) if phones > crate::crew::SHIPS => {
             format!("{phones} phones in, and four ships. The rest fly when one is free.")
@@ -305,18 +383,18 @@ pub fn draw(ctx: &mut dyn DrawCtx, session: &Session, size: Vec2, room: Room) {
         }
     };
     text(ctx, &hint, (p.cx, p.foot), 14.0 * u, p.wide, PAPER);
-    if let (Some(square), Some(party)) = (p.code, room.party) {
-        code(ctx, square, party, u);
+    if let (Some(square), Some(door)) = (p.code, room.door) {
+        code(ctx, square, door, u);
     }
 }
 
-fn code(ctx: &mut dyn DrawCtx, (at, side): (Vec2, f32), party: &Party, u: f32) {
+fn code(ctx: &mut dyn DrawCtx, (at, side): (Vec2, f32), door: Door, u: f32) {
     let middle = at + Vec2::splat(side / 2.0);
     let card = Vec2::splat(side + 10.0 * u);
-    let fill = if party.is_open() { PAPER } else { SHADE };
+    let fill = if door.open { PAPER } else { SHADE };
     plate(ctx, middle - card / 2.0, card, 8.0 * u, fill, CYAN);
     let below = at.y - 20.0 * u;
-    if !party.is_open() {
+    if !door.open {
         let most = side * 0.9;
         let (one, two) = ("Opening a room...", "Phones need the internet");
         text(ctx, one, middle.into(), 13.0 * u, most, PAPER);
@@ -325,21 +403,27 @@ fn code(ctx: &mut dyn DrawCtx, (at, side): (Vec2, f32), party: &Party, u: f32) {
         return;
     }
     // Four squares of light all round, as cameras expect. Whole pixels, so none shows a seam.
-    let n = party.code.size;
+    let n = door.code.size;
     let one = (side / (n + 6) as f32).floor().max(1.0);
     let left = (middle.x - one * n as f32 / 2.0).round();
     let top = (middle.y + one * n as f32 / 2.0).round();
     ctx.set_fill_color(INK);
     ctx.begin_path();
     for y in 0..n {
-        for x in (0..n).filter(|x| party.code.is_dark(*x, y)) {
+        for x in (0..n).filter(|x| door.code.is_dark(*x, y)) {
             let (x, y) = (left + x as f32 * one, top - (y + 1) as f32 * one);
             ctx.rect(x.into(), y.into(), one.into(), one.into());
         }
     }
     ctx.fill();
-    let words = "Scan to fly by phone";
-    text(ctx, words, (middle.x, below), 13.0 * u, side * 1.1, PAPER);
+    text(
+        ctx,
+        door.words,
+        (middle.x, below),
+        13.0 * u,
+        side * 1.1,
+        PAPER,
+    );
 }
 
 /// The corner button and the thumb's stick, on a touch screen that steers with them.
@@ -368,46 +452,74 @@ pub fn thumbs(ctx: &mut dyn DrawCtx, session: &Session, size: Vec2, touch: bool)
 mod tests {
     use super::*;
 
+    /// Every picture's shape there might be.
+    const SHAPES: [(f32, f32); 9] = [
+        (390.0, 844.0),
+        (390.0, 664.0),
+        (320.0, 568.0),
+        (667.0, 320.0),
+        (844.0, 390.0),
+        (975.0, 1127.0),
+        (1000.0, 1000.0),
+        (1000.0, 562.0),
+        (2560.0, 1080.0),
+    ];
+
+    /// Whether all of the first screen can be read and pressed, and nothing is over anything.
+    fn fits(session: &Session, size: Vec2, room: Room) {
+        let mode = session.mode;
+        let (all, u) = layout(session, size, room);
+        assert!(u > 0.4, "{mode:?} at {size} is tiny: {u}");
+        let p = places(size, room, u);
+        for (i, b) in all.iter().enumerate() {
+            let end = b.at + b.size;
+            let small = b.size.cmplt(Vec2::new(40.0, 33.0)).any();
+            assert!(
+                !room.touch || !small,
+                "{mode:?} {size}: {} for a thumb",
+                b.size
+            );
+            assert!(
+                b.at.x >= 0.0 && end.x <= size.x && end.y < p.top,
+                "{mode:?} {size}"
+            );
+            let over =
+                |o: &Button<Action>| b.at.cmplt(o.at + o.size).all() && o.at.cmplt(end).all();
+            assert!(
+                !all[i + 1..].iter().any(over),
+                "{mode:?} {size}: two overlap"
+            );
+        }
+    }
+
     #[test]
     fn everything_fits_a_screen_of_any_shape() {
-        // Nobody answers there: the code is drawn the same.
-        let party = Party::open("http://127.0.0.1:9", "/play/axiom/").expect("a room");
+        let code = QrCode::encode("https://a.example/play/axiom/?friend=ABC234").unwrap();
+        let door = Door {
+            code: &code,
+            open: true,
+            words: "Scan to join",
+        };
         for mode in Mode::all() {
-            let mut session = Session::default();
+            let mut session = Session {
+                meets: true,
+                ..Session::default()
+            };
             session.act(Action::Play(mode));
-            for (x, y) in [
-                (390.0, 844.0),
-                (390.0, 664.0),
-                (320.0, 568.0),
-                (667.0, 320.0),
-                (844.0, 390.0),
-                (975.0, 1127.0),
-                (1000.0, 1000.0),
-                (1000.0, 562.0),
-                (2560.0, 1080.0),
-            ] {
-                let size = Vec2::new(x, y);
-                for party in [None, Some(&party)] {
-                    let touch = party.is_none();
-                    let room = Room { touch, party };
-                    let (all, u) = layout(&session, size, room);
-                    assert!(u > 0.4, "{mode:?} at {size} is tiny: {u}");
-                    let p = places(size, room, u);
-                    for (i, b) in all.iter().enumerate() {
-                        let end = b.at + b.size;
-                        let small = b.size.cmplt(Vec2::new(40.0, 33.0)).any();
-                        assert!(!touch || !small, "{mode:?} {size}: {} for a thumb", b.size);
-                        assert!(
-                            b.at.x >= 0.0 && end.x <= x && end.y < p.top,
-                            "{mode:?} {size}"
-                        );
-                        let over = |o: &Button<Action>| {
-                            b.at.cmplt(o.at + o.size).all() && o.at.cmplt(end).all()
-                        };
-                        assert!(
-                            !all[i + 1..].iter().any(over),
-                            "{mode:?} {size}: two overlap"
-                        );
+            let mut friends = Session::default();
+            friends.net.become_host(0);
+            friends.act(Action::Play(mode));
+            gfg_net::Game::lobby(&mut friends, &[0, 1]);
+            let mut picked = Session::default();
+            picked.net.become_host(0);
+            picked.act(Action::Play(mode));
+            gfg_net::Game::lobby(&mut picked, &[0, 1]);
+            picked.hands.picked = true;
+            for (x, y) in SHAPES {
+                for session in [&session, &friends, &picked] {
+                    for door in [None, Some(door)] {
+                        let touch = door.is_none();
+                        fits(session, Vec2::new(x, y), Room { touch, door });
                     }
                 }
             }

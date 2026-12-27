@@ -24,6 +24,7 @@ axiom = { workspace = true }
 agg-gui = { workspace = true }
 agg-gui-web-shell = { workspace = true, features = ["webgpu", "webgl"] }
 agg-gui-wgpu = { workspace = true, features = ["webgl"] }
+gfg-net = { workspace = true }
 gfg-pad = { workspace = true }
 gfg-page = { workspace = true }
 gfg-toy = { workspace = true }

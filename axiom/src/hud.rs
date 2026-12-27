@@ -9,7 +9,8 @@ use glam::Vec2;
 use crate::board::{self, Room};
 use crate::brief;
 use crate::flight::HZ;
-use crate::run::{ink, Action, Session};
+use crate::run::{Action, Session};
+use crate::shown::ink;
 use crate::wire::Stage;
 
 pub const PAPER: Color = Color::rgba(0.88, 0.95, 1.0, 1.0);
@@ -57,16 +58,38 @@ pub fn unit(size: Vec2) -> f32 {
 
 /// The buttons there are: how to set the game up before it begins, and playing again after.
 pub fn buttons(session: &Session, size: Vec2, room: Room) -> Vec<Button<Action>> {
+    let online = session.net.online.is_some();
+    if session.notice.is_some() {
+        let u = unit(size);
+        let one = Vec2::new(132.0, 40.0) * u;
+        return vec![Button {
+            at: Vec2::new((size.x - one.x) / 2.0, size.y * 0.5 - 100.0 * u),
+            size: one,
+            action: Action::Leave,
+            words: "Leave".into(),
+            lit: false,
+            edge: None,
+        }];
+    }
     match session.stage() {
         Stage::Lobby => board::buttons(session, size, room),
+        // The others did not wait for them to say.
+        Stage::Play if online && room.touch && !session.hands.picked && !session.net.watching => {
+            board::steer_row(size, unit(size))
+        }
         Stage::Play => Vec::new(),
         Stage::Over => {
             let u = unit(size);
-            let one = Vec2::new(132.0, 40.0) * u;
+            // Three fit across a phone.
+            let one = Vec2::new((132.0 * u).min(size.x * 0.29), 40.0 * u);
             // A mission done leads on to the next.
             let next = (session.sim.rules().won).then(|| session.mode.next());
             let next = next.filter(|m| m.mission().is_some());
-            let mut all = vec![(Action::Again, "Play again")];
+            let mut all = Vec::new();
+            if online {
+                all.push((Action::Docks, "Other games"));
+            }
+            all.push((Action::Again, "Play again"));
             all.extend(next.map(|m| (Action::Play(m), "Next mission")));
             let (n, apart) = (all.len() as f32, one.x + 14.0 * u);
             let left = (size.x - n * apart + 14.0 * u) / 2.0;
@@ -123,6 +146,16 @@ pub fn draw(ctx: &mut dyn DrawCtx, session: &Session, size: Vec2, room: Room) {
     let u = unit(size);
     let (rules, mode) = (session.sim.rules(), session.mode);
     let cx = size.x / 2.0;
+    if let Some((words, why)) = session.notice {
+        let wide = size.x * 0.9;
+        text(ctx, words, (cx, size.y * 0.5), 58.0 * u, wide, CYAN);
+        let under = (cx, size.y * 0.5 - 34.0 * u);
+        text(ctx, why, under, 18.0 * u, wide, PAPER);
+        for b in buttons(session, size, room) {
+            b.draw(ctx, u);
+        }
+        return;
+    }
     let hurry = rules.running && rules.left <= 10 * HZ;
     let clock = brief::clock(rules.left);
     let red = Color::rgba(1.0, 0.42, 0.32, 1.0);
@@ -141,6 +174,14 @@ pub fn draw(ctx: &mut dyn DrawCtx, session: &Session, size: Vec2, room: Room) {
             None => scores(ctx, session, size, u),
         }
         pointers(ctx, session, size, u);
+        let late = "You came in the middle: you fly in the next game";
+        let pick = "Pick how you steer";
+        let ask = !buttons(session, size, room).is_empty();
+        let words = session.net.watching.then_some(late);
+        if let Some(words) = words.or(ask.then_some(pick)) {
+            let at = (cx, size.y * 0.5 + if ask { 0.0 } else { -size.y * 0.44 });
+            text(ctx, words, at, 18.0 * u, size.x * 0.9, PAPER);
+        }
     }
     if let (true, Some(mission)) = (rules.is_over(), mode.mission()) {
         let (words, under, color) = brief::ending(session, mission);

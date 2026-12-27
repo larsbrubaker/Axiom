@@ -1,6 +1,6 @@
 //! Who flies each ship: someone at this screen, a phone, or a bot. Phones come and go: one that
 //! comes in the middle of a game takes a bot's ship over, and a bot flies for one that has gone
-//! quiet until it is back.
+//! quiet until it is back. Friends on their own screens are to it as phones are.
 
 use gfg_pad::SEATS;
 
@@ -13,7 +13,8 @@ pub const SHIPS: usize = 4;
 pub enum Pilot {
     /// One of the people at this screen, from 0.
     Here(usize),
-    /// The phone in this seat of the room.
+    /// The phone in this seat of the room; or in a game with friends on their own screens, whoever
+    /// has this colour, on this device or another.
     Phone(usize),
     Bot,
 }

@@ -13,7 +13,8 @@ use crate::hazards::cold;
 use crate::mode::Mode;
 use crate::parts::{Parts, ShipParts};
 use crate::rules::{blast, ring, What};
-use crate::run::{Boom, Looks, Session, BOOM};
+use crate::run::Session;
+use crate::shown::{Boom, Looks, BOOM};
 use crate::works;
 
 pub const CYAN: u32 = 0x4FD8FF;

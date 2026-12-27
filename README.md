@@ -4,7 +4,7 @@ Round ships in asteroid caverns, stealing heavy things from each other on grappl
 Hailey (2006 to 2007) brought back on Great Friends Games' engine.
 
 **Status: growing.** It is played at https://greatfriendsgames.com/axiom, by up to four: people at one
-keyboard, up to four phones as controllers, bots for the rest. Five games against each other, and the twelve
+keyboard, up to four phones as controllers, or friends on their own screens; bots for the rest. Five games against each other, and the twelve
 missions of a mine to be done alone or together, all on their own ground. The plan is `Docs/axiom` in the
 GreatFriendsGames repo.
 
@@ -18,6 +18,11 @@ GreatFriendsGames repo.
 **By phone:** scan the code on the big screen. Each phone picks how it steers (tilt, swipe or stick), gets
 a ship, and any of them starts the game. A phone that joins late takes over a bot's ship; one that goes
 quiet has a bot fly for it until it is back. Opened on a phone by itself, the game is played by touch.
+
+**Friends online:** up to four, each on their own screen, a phone or a computer. **Friends online** opens a
+room; send its link, or let them scan the code. Any of them picks the game, and starts it. Whoever comes in
+the middle looks on and flies in the next one, and a bot flies for whoever's connection is gone. If the
+one who opened the room leaves, somebody else's device goes on with the game after a count of three.
 
 Press the beam near something to take hold, even when somebody else has it. Press again and hold to
 wind it up; let go to throw, the way you are pushing. The clock waits until somebody moves. R starts
@@ -68,6 +73,7 @@ scripts/gates.sh                # every check
 
 Phones meet the game in a room on the games' site. `web/serve.py` passes their messages on to it, so
 to try phones open the address it prints for them on the big screen too: the code carries that address.
+Friends online meet there too.
 
 ## What is where
 

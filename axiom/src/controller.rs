@@ -14,7 +14,7 @@ use crate::heard::{Heard, Tone};
 use crate::hud::{text, unit, Button, CYAN, HOT, PAPER};
 use crate::mission::MISSIONS;
 use crate::mode::Mode;
-use crate::run::{ink, Looks};
+use crate::shown::{ink, Looks};
 use crate::sim::Command;
 use crate::wire::{Face, Stage, ToGame, ToPad};
 

@@ -10,7 +10,7 @@ use glam::{Mat4, Quat, Vec2, Vec3};
 use crate::look::{color, flare, hull, shining, CYAN};
 use crate::mode::Mode;
 use crate::parts::ShipParts;
-use crate::run::Looks;
+use crate::shown::Looks;
 
 /// The porthole's radius, the lens's, how big the ship in it is, and how far that flies.
 const HOLE: f32 = 3.05;

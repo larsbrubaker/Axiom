@@ -37,7 +37,8 @@ impl Session {
         }
         // An upright picture has no room for both sides of a wide arena: there it is the side of
         // whoever is here.
-        let mine = (0..self.sim.ships().len()).find(|i| !self.is_bot(*i));
+        let first = (0..self.sim.ships().len()).find(|i| !self.is_bot(*i));
+        let mine = self.mine().or(first);
         let side = mine.filter(|_| self.mode.is_teams() && aspect < 1.0);
         let starts = (self.arena.starts.iter().enumerate())
             .filter(|(i, _)| side.is_none_or(|s| i % 2 == s % 2))
@@ -63,7 +64,11 @@ impl Session {
             return self.docked(aspect);
         }
         let ships = self.sim.ships().len();
-        let flown = |i: &usize| !self.is_bot(*i) || self.is_show();
+        // With friends, each has a screen of their own.
+        let flown = |i: &usize| match self.mine() {
+            Some(mine) => *i == mine,
+            None => !self.is_bot(*i) || self.is_show(),
+        };
         let there = |i: &usize| self.sim.rules().is_in(*i);
         let people = (0..ships).filter(|i| flown(i) && there(i));
         let lots = self.sim.rules().lots.iter().enumerate();

@@ -521,8 +521,10 @@ dependencies = [
  "agg-gui",
  "box2d-rust",
  "gfg-drive",
+ "gfg-net",
  "gfg-pad",
  "gfg-scene",
+ "gfg-stamp",
  "gfg-toy",
  "glam",
 ]
@@ -557,6 +559,7 @@ dependencies = [
  "agg-gui-web-shell",
  "agg-gui-wgpu",
  "axiom",
+ "gfg-net",
  "gfg-pad",
  "gfg-page",
  "gfg-toy",
@@ -1525,6 +1528,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "gfg-net"
+version = "0.1.0"
+dependencies = [
+ "gfg-pad",
+ "gfg-stamp",
+ "tungstenite",
+ "web-time",
+]
+
+[[package]]
 name = "gfg-pad"
 version = "0.1.0"
 dependencies = [
@@ -1573,6 +1586,10 @@ dependencies = [
  "png",
  "serde_json",
 ]
+
+[[package]]
+name = "gfg-stamp"
+version = "0.1.0"
 
 [[package]]
 name = "gfg-toy"

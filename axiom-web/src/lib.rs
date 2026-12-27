@@ -1,8 +1,8 @@
-//! Axiom in a browser: the game, or with `?pad=<room>` on its address a phone as the controller for
-//! one on a big screen. The canvas, the frame loop, touches, keys, gamepads and the tilt sensor are
-//! agg-gui-web-shell's; the game is `axiom`'s; the sound (`sound`) and what a phone's browser wants
-//! done inside a tap are gfg-page's. `web/build.sh` builds this into `web/public/pkg`, which
-//! `web/src/main.js` loads.
+//! Axiom in a browser: the game, or a friend's with `?friend=<room>` on its address, or with
+//! `?pad=<room>` a phone as the controller for one on a big screen. The canvas, the frame loop,
+//! touches, keys, gamepads and the tilt sensor are agg-gui-web-shell's; the game is `axiom`'s; the
+//! sound (`sound`) and what a phone's browser wants done inside a tap are gfg-page's.
+//! `web/build.sh` builds this into `web/public/pkg`, which `web/src/main.js` loads.
 
 #[cfg(all(target_arch = "wasm32", feature = "lab"))]
 mod lab;
@@ -69,22 +69,35 @@ mod browser {
         }
 
         fn on_page_hide(&mut self, _app: &mut App) {
+            // Friends go on without a host who has gone to sleep.
+            self.state.borrow_mut().leave();
             let state = self.state.borrow();
             self.best.flush(|| state.session.kept());
         }
     }
 
-    /// The phone's end of a game if the address asks for one, or else a room here for phones to
-    /// join. The site this page came from has the relay.
+    /// The phone's end of a game if the address asks for one, or a friend's game, or else a room
+    /// here for phones to join. The site this page came from has the relay.
     fn settle(state: &Shared, window: &web_sys::Window) -> Result<(), JsValue> {
         let at = window.location();
         let origin = at.origin()?;
         let mut state = state.borrow_mut();
-        match gfg_pad::invited(&at.search()?) {
-            Some(room) => state.controller = Controller::join(&origin, &room),
-            // A phone cannot scan its own screen, nor be the one everybody watches.
-            None if gfg_page::is_phone(window) => {}
-            None => state.invite(&origin, at.pathname()?.trim_end_matches("index.html")),
+        let search = at.search()?;
+        if let Some(room) = gfg_pad::invited(&search) {
+            state.controller = Controller::join(&origin, &room);
+            return Ok(());
+        }
+        let path = at.pathname()?;
+        let path = path.trim_end_matches("index.html");
+        let friend = gfg_net::online::invited(&search);
+        // A phone cannot scan its own screen, nor be the one everybody watches.
+        if gfg_page::is_phone(window) {
+            state.meet(&origin, path);
+        } else {
+            state.invite(&origin, path);
+        }
+        if let Some(room) = friend {
+            state.join(&room);
         }
         Ok(())
     }
@@ -116,6 +129,11 @@ mod browser {
             }
             if let Some(v) = voice.as_ref() {
                 v.wake();
+            }
+            let page = wanted.borrow_mut().to_send.take();
+            if let (Some(page), Some(window)) = (page, web_sys::window()) {
+                let copied = gfg_page::send(&window, "Axiom", "Fly with me in Axiom", &page);
+                wanted.borrow_mut().session.sent = copied;
             }
             // Only for someone who chose tilt, or it asks everyone for a sensor they won't use.
             if wanted.borrow().wants_tilt() {

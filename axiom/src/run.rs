@@ -1,29 +1,26 @@
-//! One sitting at a screen: the simulation, whose hands fly which ship, and everything seen that
-//! the simulation does not need to know: where things are between ticks, sparks, flames, and the
-//! camera, which keeps everyone who matters in the picture.
+//! One sitting at a screen: the simulation, and whose hands fly which ship. What is seen of it
+//! beyond that is `shown`; playing it with friends elsewhere is `net`.
 
 use std::collections::BTreeMap;
 
-use agg_gui::color::Color;
 use gfg_drive::{FixedTicks, Steer};
+use gfg_net::online::Notice;
+use gfg_net::{Player, Role};
 use gfg_scene::Camera;
-use glam::{Vec2, Vec3};
+use glam::Vec2;
 
 use crate::arena::Arena;
 use crate::bot::Bots;
 pub use crate::crew::Setup;
 use crate::crew::{Crew, Pilot, SHIPS};
 use crate::den::Den;
-use crate::flight::{DT, RADIUS};
+use crate::flight::DT;
 use crate::hands::{Finger, Hands};
-use crate::mission::Job;
 use crate::mode::Mode;
-use crate::rules::{blast, What};
+use crate::net::Start;
+use crate::shown::{Boom, Looks, Seen, Spark};
 use crate::sim::{Command, Event, Saved, Sim};
 use crate::wire::Stage;
-
-/// The most sparks there are at once.
-const MOST_SPARKS: usize = 90;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -37,75 +34,12 @@ pub enum Action {
     Side(usize),
     /// How whoever is at a touch screen steers.
     Steer(Steer),
-}
-
-/// Something small, bright and brief.
-#[derive(Clone, Copy, Debug)]
-pub struct Spark {
-    pub at: Vec3,
-    pub v: Vec3,
-    pub age: f32,
-    pub life: f32,
-    pub size: f32,
-    /// Whose colour it is, or hot metal's.
-    pub who: Option<usize>,
-}
-
-/// What a ship looks like that its physics does not say.
-#[derive(Clone, Copy, Debug)]
-pub struct Looks {
-    /// Which way the engine pushes, eased.
-    pub engine: Vec2,
-    /// 0 to 1: the flame.
-    pub burn: f32,
-    /// How it leans, radians.
-    pub lean: f32,
-    /// Seconds since its beam reached for nothing.
-    pub missed: f32,
-}
-
-impl Looks {
-    pub const STILL: Looks = Looks {
-        engine: Vec2::Y,
-        burn: 0.0,
-        lean: 0.0,
-        missed: 9.0,
-    };
-
-    /// Eases on by `dt` seconds toward an engine pushing like this and a hull leaning so far.
-    pub fn follow(&mut self, push: Vec2, lean: f32, dt: f32) {
-        let ease = |rate: f32| 1.0 - (-rate * dt).exp();
-        if push != Vec2::ZERO {
-            let next = self.engine.lerp(push.normalize(), ease(16.0));
-            self.engine = next.try_normalize().unwrap_or(push.normalize());
-        }
-        self.burn += (push.length() - self.burn) * ease(18.0);
-        self.lean += (lean - self.lean) * ease(7.0);
-        self.missed += dt;
-    }
-}
-
-/// Something that went off, still to be seen.
-#[derive(Clone, Copy, Debug)]
-pub struct Boom {
-    pub at: Vec2,
-    pub what: What,
-    pub by: usize,
-    /// Seconds.
-    pub age: f32,
-}
-
-/// Seconds a blast is seen, and what was scored is written up.
-pub const BOOM: f32 = 0.55;
-const SAID: f32 = 1.8;
-/// Nothing moves this far in a tick: it was put there.
-const JUMP: f32 = 2.0;
-
-/// Where something is, now and a tick ago.
-#[derive(Clone, Copy, Debug)]
-struct Seen {
-    was: Vec2,
-    now: Vec2,
+    /// Friends, once a game is over: back to the docks, to choose another.
+    Docks,
+    /// Opens a room for friends on their own screens; sends them the way in; and leaves it.
+    Friends,
+    Send,
+    Leave,
 }
 
 pub struct Session {
@@ -114,10 +48,19 @@ pub struct Session {
     pub sim: Sim,
     pub setup: Setup,
     pub crew: Crew,
-    /// Phones are in, and it waits for one of them to start it.
+    /// Phones or friends are in, and it waits for one of them to start it.
     pub waiting: bool,
     /// Counts the games begun.
     pub round: u8,
+    /// Counts those and every time all went back to the docks: friends' devices go by it.
+    pub(crate) run: u8,
+    /// What this device is in a game with friends elsewhere.
+    pub net: Role<Command, Start>,
+    /// Whether friends can be met from here, and whether the way in was just copied.
+    pub meets: bool,
+    pub sent: bool,
+    /// What to say in place of the game while there is none to show.
+    pub notice: Option<Notice>,
     pub hands: Hands,
     /// Hands given by a tool, by seat, instead of those at the screen.
     pub given: Option<Vec<Command>>,
@@ -134,12 +77,12 @@ pub struct Session {
     pub age: f32,
     /// A camera a tool has put somewhere.
     pub eye: Option<Camera>,
-    bots: Bots,
-    ticks: FixedTicks,
-    seen: Vec<Seen>,
+    pub(crate) bots: Bots,
+    pub(crate) ticks: FixedTicks,
+    pub(crate) seen: Vec<Seen>,
     /// What the camera looks at and half the height it sees; `None` until it has looked once.
     pub(crate) view: Option<(Vec2, f32)>,
-    seed: u32,
+    pub(crate) seed: u32,
 }
 
 impl Default for Session {
@@ -165,6 +108,11 @@ impl Session {
             crew,
             waiting: false,
             round: 0,
+            run: 0,
+            net: Role::default(),
+            meets: false,
+            sent: false,
+            notice: None,
             hands: Hands::default(),
             given: None,
             looks: Vec::new(),
@@ -186,14 +134,11 @@ impl Session {
     }
 
     /// Everything seen, put where the simulation has it.
-    fn settle(&mut self) {
+    pub(crate) fn settle(&mut self) {
         let ships = self.sim.ships().len();
         self.looks = vec![Looks::STILL; ships];
         self.seen = (0..ships + self.sim.things())
-            .map(|i| Seen {
-                was: self.at_now(i),
-                now: self.at_now(i),
-            })
+            .map(|i| Seen::at(self.at_now(i)))
             .collect();
         self.sparks.clear();
         self.booms.clear();
@@ -203,7 +148,7 @@ impl Session {
         self.age = 0.0;
     }
 
-    fn at_now(&self, i: usize) -> Vec2 {
+    pub(crate) fn at_now(&self, i: usize) -> Vec2 {
         let ships = self.sim.ships().len();
         match i {
             i if i < ships => self.sim.ship(i).at,
@@ -214,6 +159,8 @@ impl Session {
     pub fn act(&mut self, action: Action) {
         match action {
             Action::Steer(steer) => return self.hands.use_steer(steer),
+            // Those of a room of friends (`net`, `view`).
+            Action::Docks | Action::Friends | Action::Send | Action::Leave => return,
             Action::Again if self.crew.phones.is_empty() => {
                 // The phones have gone: whoever is at this screen plays.
                 if self
@@ -254,11 +201,56 @@ impl Session {
     /// A new game, everyone in the docks.
     fn dock(&mut self) {
         self.setup = filled(self.mode, self.setup);
+        self.crew.board(self.setup);
+        self.run = self.run.wrapping_add(1);
+        self.launch();
+        let colors: Vec<usize> = self.fliers().iter().map(|p| p.color).collect();
+        let start = Start::of(self);
+        self.net.begins(self.run, start, &colors);
+    }
+
+    /// The game itself anew, for whoever is on board.
+    pub(crate) fn launch(&mut self) {
         self.sim = Sim::new(&self.arena, self.mode, self.setup.ships());
         self.bots = Bots::new(&self.arena);
-        self.crew.board(self.setup);
         self.hands.level();
         self.settle();
+    }
+
+    /// Everyone goes to the docks to play together: phones, or friends elsewhere.
+    pub(crate) fn assemble(&mut self) {
+        let people = self.crew.phones.len().min(SHIPS);
+        self.waiting = people > 0;
+        self.setup = self.setup.with_people(people);
+        self.dock();
+    }
+
+    /// Whoever flies a ship from a phone or from another screen, in the order of the ships.
+    pub(crate) fn fliers(&self) -> Vec<Player> {
+        let player = |p: &Pilot| match p {
+            Pilot::Phone(color) => Some(Player {
+                color: *color,
+                away: self.crew.away[*color],
+            }),
+            _ => None,
+        };
+        self.crew.pilots.iter().filter_map(player).collect()
+    }
+
+    /// The ship of the player on this device in a game with friends, unless they look on.
+    pub fn mine(&self) -> Option<usize> {
+        let own = self.net.online.filter(|_| !self.net.watching)?;
+        self.crew.ship(own)
+    }
+
+    /// Back to playing alone, out of any room.
+    pub fn alone(&mut self) {
+        self.net.leave();
+        self.crew = Crew::default();
+        self.setup = Setup::ALONE;
+        self.waiting = false;
+        (self.notice, self.sent) = (None, false);
+        self.dock();
     }
 
     pub fn stage(&self) -> Stage {
@@ -286,17 +278,16 @@ impl Session {
             Stage::Play => self.crew.take_over(),
             Stage::Lobby if changed => {
                 let people = self.crew.phones.len().min(SHIPS);
-                self.waiting = people > 0;
-                self.setup = match people {
-                    0 => Setup::ALONE,
+                if people == 0 {
+                    self.waiting = false;
+                    self.setup = Setup::ALONE;
+                    return self.dock();
+                }
+                if alone {
                     // The first phone finds a full game waiting.
-                    _ if alone => Setup {
-                        people,
-                        bots: SHIPS - people,
-                    },
-                    _ => self.setup.with_people(people),
-                };
-                self.dock();
+                    self.setup.bots = SHIPS - people;
+                }
+                self.assemble();
             }
             Stage::Lobby | Stage::Over => {}
         }
@@ -322,25 +313,54 @@ impl Session {
 
     /// Runs on by a frame of `dt` seconds, and says what happened in it.
     pub fn advance(&mut self, dt: f32, fingers: &[Finger], size: Vec2) -> Vec<Event> {
-        self.hands
-            .touch(fingers, agg_gui::tilt::reading(), size, dt);
         let mut heard = Vec::new();
-        for _ in 0..self.ticks.advance(dt.into()) {
+        for _ in 0..self.read(dt, fingers, size) {
             heard.append(&mut self.step());
         }
         self.look(dt, size.x / size.y.max(1.0));
         heard
     }
 
+    /// Reads this screen's hands for a frame, and says how many ticks it has.
+    pub(crate) fn read(&mut self, dt: f32, fingers: &[Finger], size: Vec2) -> u32 {
+        let tilt = agg_gui::tilt::reading();
+        self.hands.touch(fingers, tilt, size, dt);
+        self.ticks.advance(dt.into())
+    }
+
     /// Runs exactly one tick. The camera and sparks wait for `look`.
     pub fn step(&mut self) -> Vec<Event> {
+        let said = self.hands_now();
+        self.net.ticks(&said, &self.fliers());
+        let events = self.run_tick(&said);
+        self.net.ticked(self.sum());
+        events
+    }
+
+    /// Whether nobody's hands count: it waits in the docks, or it is over.
+    fn is_still(&self) -> bool {
+        self.waiting || self.sim.rules().is_over()
+    }
+
+    /// What every ship's pilot does now.
+    fn hands_now(&mut self) -> Vec<Command> {
         let here = self.hands.commands(self.setup.people);
-        let over = self.sim.rules().is_over();
+        let still = self.is_still();
         let off = self.sim.rules().running || self.is_show() || self.is_party();
         let mut hands = vec![Command::default(); self.sim.ships().len()];
         for (who, hand) in hands.iter_mut().enumerate() {
-            let own = match (self.crew.pilots[who], &self.given) {
-                _ if over || self.waiting => None,
+            let pilot = self.crew.pilots[who];
+            if let (Pilot::Phone(color), Some(_)) = (pilot, self.net.online) {
+                let away = self.crew.away[color];
+                // Asked even of one who is away: what they sent before is of no use later.
+                let far = self.net.hand(Player { color, away });
+                if !away {
+                    *hand = far.unwrap_or_else(|| self.own_hand());
+                    continue;
+                }
+            }
+            let own = match (pilot, &self.given) {
+                _ if still => None,
                 _ if self.crew.is_unmanned(who) => {
                     if off {
                         *hand = self.bots.fly(&self.sim, who);
@@ -354,26 +374,60 @@ impl Session {
             };
             *hand = own.copied().unwrap_or_default();
         }
-        self.sim.step(&hands);
-        for i in 0..self.seen.len() {
-            let (was, now) = (self.seen[i].now, self.at_now(i));
-            let jumped = was.distance(now) > JUMP;
-            self.seen[i] = Seen {
-                was: if jumped { now } else { was },
-                now,
-            };
-        }
-        let events = std::mem::take(&mut self.sim.events);
+        hands
+    }
+
+    /// What the player on this device does, in a game with friends.
+    pub(crate) fn own_hand(&self) -> Command {
+        let given = self.given.as_ref().and_then(|g| g.first());
+        given.copied().unwrap_or_else(|| self.hands.commands(1)[0])
+    }
+
+    /// Runs a tick of what every ship's pilot does, whoever knew it.
+    pub(crate) fn run_tick(&mut self, said: &[Command]) -> Vec<Event> {
+        let over = self.sim.rules().is_over();
+        let events = self.fly(said);
+        // Before anything is moved in the picture: some of it is put aside by now.
         events.iter().for_each(|e| self.show(e));
+        self.moved();
         if self.sim.rules().is_over() && !over {
             self.age = 0.0;
-            if self.sim.rules().won {
-                let took = self.sim.rules().took;
-                let best = self.best.entry(self.mode.number()).or_insert(took);
-                *best = took.min(*best);
+        }
+        self.keep_best();
+        events
+    }
+
+    /// The simulation's tick.
+    pub(crate) fn fly(&mut self, said: &[Command]) -> Vec<Event> {
+        if self.net.online.is_some() {
+            // In the docks an engine answers its player, though nothing moves.
+            for (pilot, hand) in self.crew.pilots.iter().zip(said) {
+                if let Pilot::Phone(color) = pilot {
+                    self.crew.hands[*color] = *hand;
+                }
             }
         }
-        events
+        let nothing = [Command::default(); SHIPS];
+        let still = self.is_still();
+        self.sim.step(if still { &nothing } else { said });
+        std::mem::take(&mut self.sim.events)
+    }
+
+    /// Writes down how long a mission took, if it is done and was never done sooner. Looking on is
+    /// not doing it.
+    pub(crate) fn keep_best(&mut self) {
+        let rules = self.sim.rules();
+        if rules.is_over() && rules.won && !self.net.watching {
+            let took = rules.took;
+            let best = self.best.entry(self.mode.number()).or_insert(took);
+            *best = took.min(*best);
+        }
+    }
+
+    /// A sum over the whole game, once a second: friends' devices compare it.
+    pub(crate) fn sum(&self) -> Option<u32> {
+        let due = self.sim.tick().is_multiple_of(crate::flight::HZ);
+        due.then(|| self.sim.hash() as u32)
     }
 
     /// The best times as text, to be kept: `mission:ticks`, with spaces between.
@@ -393,221 +447,6 @@ impl Session {
         });
         self.best.extend(best);
     }
-
-    fn show(&mut self, event: &Event) {
-        match *event {
-            Event::Knock { at, hard } => {
-                let n = (hard * 1.2).min(14.0) as usize;
-                self.burst(at, n, hard.min(8.0) * 0.55, None);
-            }
-            Event::Grab { who, from } => {
-                let n = if from.is_some() { 16 } else { 6 };
-                self.burst(self.reached(who), n, 3.0, Some(who));
-            }
-            Event::Throw { who, speed } => {
-                self.burst(
-                    self.reached(who),
-                    (speed * 0.8) as usize,
-                    speed * 0.25,
-                    Some(who),
-                );
-            }
-            Event::Miss(who) => self.looks[who].missed = 0.0,
-            Event::Home(side) => {
-                let at = self
-                    .sim
-                    .rules()
-                    .lots
-                    .iter()
-                    .find(|l| l.side() == Some(side));
-                if let Some(at) = at.map(|l| l.home) {
-                    self.burst(at, 20, 4.0, Some(side));
-                }
-            }
-            Event::Point { side, by, points } => {
-                self.said = Some((self.praise(side, points), side, 0.0));
-                let drop = self.arena.drop.filter(|_| self.arena.gates.is_empty());
-                let base = self
-                    .sim
-                    .rules()
-                    .lots
-                    .iter()
-                    .find(|l| l.side() == Some(side));
-                let at = base.map(|l| l.home).or(self.arena.hoop).or(drop);
-                let at = at.unwrap_or(self.at_now(by));
-                self.burst(at, 40, 7.0, Some(side));
-            }
-            Event::Blast { at, what, by } => {
-                let big = blast(what).reach;
-                self.burst(at, (big * 11.0) as usize, big * 3.4, None);
-                self.booms.push(Boom {
-                    at,
-                    what,
-                    by,
-                    age: 0.0,
-                });
-            }
-            // Where it was: the simulation has put it aside.
-            Event::Out { who, .. } => self.burst(self.seen[who].was, 34, 7.0, Some(who)),
-            // Where it was: it may be put aside already.
-            Event::Broke { at, what } => {
-                self.burst(at, 26, 5.0, None);
-                let words = match what {
-                    What::Ember => "One landed",
-                    _ => "It broke!",
-                };
-                self.said = Some((words.into(), 1, 0.0));
-            }
-            Event::Burst(gate) => {
-                let gate = self.arena.gates[gate].at;
-                for up in [-2.0, -1.0, 0.0, 1.0, 2.0] {
-                    self.burst(gate + Vec2::Y * up, 14, 8.0, None);
-                }
-            }
-            Event::Woke(at) => {
-                self.burst(at, 12, 3.0, None);
-                self.said = Some(("Something stirs...".into(), 1, 0.0));
-            }
-            Event::Lashed { who } => {
-                let at = self.at_now(who);
-                self.den.strike(&self.sim, at);
-                self.burst(at, 30, 7.0, Some(who));
-            }
-            Event::Dazed(at) => {
-                self.burst(at, 34, 7.0, None);
-                let words = match self.mode.mission().map(|m| m.job) {
-                    Some(Job::Hunt) => "Hit!",
-                    _ => "That stopped it",
-                };
-                self.said = Some((words.into(), 0, 0.0));
-            }
-            Event::Taken(_) | Event::Call(_) => {}
-        }
-    }
-
-    /// What a point is told as.
-    fn praise(&self, side: usize, points: u32) -> String {
-        let name = self.mode.name(side);
-        match self.mode {
-            Mode::Hoops if points > 1 => format!("{name} for {points}!"),
-            Mode::Hoops => format!("{name} scores"),
-            Mode::Sumo => format!("{name} takes the round"),
-            Mode::Bombs => format!("{name} got one"),
-            Mode::Flag | Mode::KeepAway => format!("Point to {name}"),
-            Mode::Mine(_) => {
-                let done = self.sim.rules().scores[0];
-                let goal = self.mode.mission().map_or(0, |m| m.goal);
-                match goal.saturating_sub(done) {
-                    0 => "All done!".into(),
-                    1 => "One to go!".into(),
-                    n => format!("{n} to go"),
-                }
-            }
-        }
-    }
-
-    /// The thing a ship's beam has, or has just let go of: the nearest.
-    fn reached(&self, who: usize) -> Vec2 {
-        let (me, ships) = (self.at_now(who), self.sim.ships().len());
-        // With nothing loose about, it is another ship.
-        let from = if ships < self.seen.len() { ships } else { 0 };
-        let all = (from..self.seen.len()).filter(|i| *i != who);
-        let all = all.map(|i| self.at_now(i));
-        all.min_by(|a, b| a.distance(me).total_cmp(&b.distance(me)))
-            .unwrap_or(me)
-    }
-
-    /// Anything between 0 and 1; only for show.
-    fn any(&mut self) -> f32 {
-        self.seed = self
-            .seed
-            .wrapping_mul(1_664_525)
-            .wrapping_add(1_013_904_223);
-        (self.seed >> 8) as f32 / (1u32 << 24) as f32
-    }
-
-    fn burst(&mut self, at: Vec2, n: usize, speed: f32, who: Option<usize>) {
-        for _ in 0..n.min(MOST_SPARKS.saturating_sub(self.sparks.len())) {
-            let way = Vec2::from_angle(self.any() * std::f32::consts::TAU);
-            let fast = speed * (0.4 + self.any());
-            let toward = self.any() * 2.5;
-            let spark = Spark {
-                at: at.extend(0.35),
-                v: (way * fast).extend(toward),
-                age: 0.0,
-                life: 0.25 + self.any() * 0.45,
-                size: 0.02 + self.any() * 0.03,
-                who,
-            };
-            self.sparks.push(spark);
-        }
-    }
-
-    /// Eases what is only seen on by `dt` seconds.
-    pub fn look(&mut self, dt: f32, aspect: f32) {
-        self.age += dt;
-        let ease = |rate: f32| 1.0 - (-rate * dt).exp();
-        for (i, looks) in self.looks.iter_mut().enumerate() {
-            let ship = &self.sim.ships()[i];
-            let winding = ship.hold.is_some_and(|h| h.winding != 0.0);
-            let push = match self.crew.pilots[i] {
-                // In the dock an engine still answers its phone, so everyone finds their own.
-                Pilot::Phone(phone) if self.waiting => self.crew.hands[phone].push() * 0.6,
-                _ if winding => Vec2::ZERO,
-                _ => ship.push,
-            };
-            let lean = (-self.sim.ship(i).v.x * 0.045).clamp(-0.6, 0.6);
-            looks.follow(push, lean, dt);
-        }
-        self.den.follow(&self.sim, dt);
-        for s in &mut self.sparks {
-            s.age += dt;
-            s.v.y -= 6.0 * dt;
-            s.v *= 1.0 - 1.5 * dt.min(0.1);
-            s.at += s.v * dt;
-        }
-        self.sparks.retain(|s| s.age < s.life);
-        self.booms.iter_mut().for_each(|b| b.age += dt);
-        self.booms.retain(|b| b.age < BOOM);
-        let said = self.said.take().map(|(s, who, age)| (s, who, age + dt));
-        self.said = said.filter(|s| s.2 < SAID);
-        let want = self.frame(aspect);
-        self.view = Some(match self.view {
-            Some((at, half)) => (
-                at.lerp(want.0, ease(3.2)),
-                // Backs off quickly, comes in slowly.
-                half + (want.1 - half) * ease(if want.1 > half { 4.0 } else { 0.9 }),
-            ),
-            None => want,
-        });
-    }
-
-    /// How far into the next tick the picture is.
-    fn between(&self, i: usize) -> Vec2 {
-        let s = self.seen[i];
-        // A tick behind, which is what lets it be smooth. A tool stepping by hand has no carry.
-        match self.ticks.alpha() as f32 {
-            0.0 => s.now,
-            a => s.was.lerp(s.now, a),
-        }
-    }
-
-    pub fn ship_at(&self, who: usize) -> Vec2 {
-        self.between(who)
-    }
-
-    pub fn thing_at(&self, thing: usize) -> Vec2 {
-        self.between(match self.sim.as_ship(thing) {
-            Some(ship) => ship,
-            None => self.sim.ships().len() + thing,
-        })
-    }
-
-    /// How tight a ship's beam is drawn: where it leaves the hull.
-    pub fn beam_from(&self, who: usize, to: Vec2) -> Vec2 {
-        let at = self.ship_at(who);
-        at + (to - at).normalize_or_zero() * RADIUS * 0.7
-    }
 }
 
 /// Sides are always full: bots make up what people do not. Missions have none.
@@ -623,16 +462,10 @@ fn filled(mode: Mode, setup: Setup) -> Setup {
     }
 }
 
-/// A seat's colour for lettering.
-pub fn ink(mode: Mode, who: usize) -> Color {
-    let c = mode.rgb(who);
-    let part = |shift: u32| ((c >> shift) & 255) as f32 / 255.0;
-    Color::rgba(part(16), part(8), part(0), 1.0)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use glam::Vec3;
 
     fn run(s: &mut Session, ticks: usize) {
         (0..ticks).for_each(|_| drop(s.step()));

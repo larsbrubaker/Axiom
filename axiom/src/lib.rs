@@ -12,10 +12,12 @@
 //!
 //! What is seen and touched:
 //! - `hands`: keys, gamepad and thumbs, turned into commands.
-//! - `run`: a sitting: the game and its sparks; `frame`: where the camera looks. `crew`: whose hands fly what.
+//! - `run`: a sitting: the game and whose hands are on it; `shown`: its sparks and everything else only seen; `frame`: where the camera looks. `crew`: whose hands fly what.
 //! - `heard`: what it sounds like.
 //! - `cavern`, `parts` (`dock`, `base`, `hazards`, `works`, `den`), `look`: the rock, the machines, and a frame of them for gfg-toy.
 //! - `hud`: the words, `board`: the first screen's, `brief`: a mission's. `view`: the widget with all of it.
+//!
+//! Friends on their own screens, over the internet: `net`, what gfg-net needs to know of this game.
 //!
 //! Phones as controllers:
 //! - `party`: the big screen's end of the room. `wire`: what the two ends say.
@@ -44,10 +46,12 @@ pub mod look;
 pub mod mission;
 pub mod mode;
 pub mod nav;
+pub mod net;
 pub mod parts;
 pub mod party;
 pub mod rules;
 pub mod run;
+pub mod shown;
 pub mod sim;
 pub mod view;
 pub mod walls;

@@ -12,10 +12,11 @@ use agg_gui::text::Font;
 use agg_gui::widget::Widget;
 use agg_gui::{Color, Size};
 use gfg_drive::Steer;
+use gfg_net::online::Online;
 use gfg_toy::{paint_toys, Pace, Quality, ToyRenderer, View};
 use glam::Vec2;
 
-use crate::board::Room;
+use crate::board::{Door, Room};
 use crate::cavern::{COARSE, FINE};
 use crate::console::Console;
 use crate::controller::Controller;
@@ -34,8 +35,16 @@ const MOUSE: u64 = u64::MAX;
 #[derive(Default)]
 pub struct State {
     pub session: Session,
-    /// The room phones join, on a screen worth sharing.
+    /// Where others find this game, a site with the relay on it and this game's page there; and
+    /// whether this is a screen worth sharing.
+    site: Option<(String, String)>,
+    shares: bool,
+    /// The room phones join, on such a screen.
     party: Option<Party>,
+    /// The room of a game with friends on their own screens.
+    online: Option<Online<Session>>,
+    /// An address the player wants to send someone: the page knows how.
+    pub to_send: Option<String>,
     /// This is not the game but a phone steering one: `session` is idle.
     pub controller: Option<Controller>,
     /// A menu is open over it: the game waits, though phones may still come and go.
@@ -63,7 +72,74 @@ impl State {
 
     /// Opens a room for phones on the site at `origin`, where this game's page is at `path`.
     pub fn invite(&mut self, origin: &str, path: &str) {
+        self.meet(origin, path);
+        self.shares = true;
         self.party = Party::open(origin, path);
+    }
+
+    /// Where friends can be met: the site at `origin`, with this game's page at `path`.
+    pub fn meet(&mut self, origin: &str, path: &str) {
+        self.site = Some((origin.to_string(), path.to_string()));
+        self.session.meets = true;
+    }
+
+    /// Goes to a friend's game in `room`.
+    pub fn join(&mut self, room: &str) {
+        self.enter(Some(room));
+    }
+
+    /// Into a friend's room, or one of its own. A room for phones would only be in the way.
+    fn enter(&mut self, room: Option<&str>) {
+        let Some((site, path)) = &self.site else {
+            return;
+        };
+        self.party = None;
+        self.session.alone();
+        self.online = match room {
+            Some(room) => Online::join(&mut self.session, site, path, room),
+            None => Online::open(&mut self.session, site, path),
+        };
+        self.session.notice = self.online.as_ref().and_then(Online::notice);
+    }
+
+    /// The game with friends, while there is one.
+    pub fn online(&self) -> Option<&Online<Session>> {
+        self.online.as_ref()
+    }
+
+    /// This device is about to go, or to sleep: with friends in a game it hosts, one of them goes
+    /// on with it.
+    pub fn leave(&mut self) {
+        if let Some(online) = &mut self.online {
+            online.leave(&mut self.session);
+        }
+    }
+
+    /// What a button does, whoever pressed it.
+    pub fn act(&mut self, action: Action) {
+        let Some(online) = &mut self.online else {
+            return match action {
+                Action::Friends => self.enter(None),
+                _ => self.session.act(action),
+            };
+        };
+        match action {
+            Action::Steer(_) => self.session.act(action),
+            Action::Send => self.to_send = Some(online.invitation.page.clone()),
+            Action::Leave => {
+                online.leave(&mut self.session);
+                self.online = None;
+                self.session.alone();
+                if let (Some((site, path)), true) = (&self.site, self.shares) {
+                    self.party = Party::open(site, path);
+                }
+            }
+            Action::Friends | Action::People => {}
+            _ => {
+                self.session.sent = false;
+                online.ask(&mut self.session, action, self.now);
+            }
+        }
     }
 
     /// Whether whoever is here steers by leaning.
@@ -114,6 +190,18 @@ impl State {
             fingers.clear();
         }
         let round = self.session.round;
+        if let Some(online) = &mut self.online {
+            // Nobody else waits while a menu is open here.
+            if self.held {
+                fingers.clear();
+            }
+            let ticks = self.session.read(dt, &fingers, self.size);
+            let sound = online.advance(&mut self.session, ticks, self.now);
+            let events = self.session.take_in(sound);
+            self.session.look(dt, self.size.x / self.size.y.max(1.0));
+            self.session.notice = online.notice();
+            return self.heard(&events, round);
+        }
         if let Some(party) = &mut self.party {
             party.listen(&mut self.session, self.now);
         }
@@ -122,10 +210,15 @@ impl State {
         if let Some(party) = &mut self.party {
             party.tell(&self.session, &events, self.now);
         }
+        self.heard(&events, round)
+    }
+
+    /// What a frame sounded like, `round` having been the game before it.
+    fn heard(&self, events: &[crate::sim::Event], round: u8) -> Heard {
         if self.held {
             return Heard::default();
         }
-        let mut heard = Heard::of(&self.session, &events);
+        let mut heard = Heard::of(&self.session, events);
         if self.session.round != round {
             heard.tones.push(Tone::Go);
         }
@@ -144,7 +237,7 @@ impl State {
             None => {
                 let all = hud::buttons(&self.session, self.size, self.room());
                 let action = all.iter().find(|b| b.holds(at)).map(|b| b.action);
-                action.map(|a| self.session.act(a)).is_some()
+                action.map(|a| self.act(a)).is_some()
             }
         };
         if !taken {
@@ -161,35 +254,45 @@ impl State {
     }
 
     fn room(&self) -> Room<'_> {
+        let party = self.party.as_ref().map(|p| Door {
+            code: &p.code,
+            open: p.is_open(),
+            words: "Scan to fly by phone",
+        });
+        let online = self.online.as_ref().map(|o| Door {
+            code: &o.invitation.code,
+            open: o.is_open(),
+            words: "Scan to join with your own screen",
+        });
         Room {
             touch: self.touch(),
-            party: self.party.as_ref(),
+            // Nobody scans a phone.
+            door: party.or(online.filter(|_| !self.on_phone())),
         }
     }
 
     fn key(&mut self, key: &Key) {
+        if self.session.notice.is_some() {
+            return;
+        }
         let offered = |s: &State, a: Action| {
             hud::buttons(&s.session, s.size, s.room())
                 .iter()
                 .any(|b| b.action == a)
         };
         match key {
-            Key::Char('r' | 'R') if self.session.stage() != Stage::Lobby => {
-                self.session.act(Action::Again)
-            }
+            Key::Char('r' | 'R') if self.session.stage() != Stage::Lobby => self.act(Action::Again),
             Key::Enter if self.session.stage() == Stage::Over || offered(self, Action::Again) => {
                 let all = hud::buttons(&self.session, self.size, self.room());
                 let lit = all.iter().rfind(|b| b.lit).map(|b| b.action);
-                self.session.act(lit.unwrap_or(Action::Again))
+                self.act(lit.unwrap_or(Action::Again))
             }
             Key::Char('g' | 'G') if self.session.stage() == Stage::Lobby => {
                 let next = self.session.mode.next();
-                self.session.act(Action::Play(next))
+                self.act(Action::Play(next))
             }
-            Key::Char('b' | 'B') if offered(self, Action::Bots) => self.session.act(Action::Bots),
-            Key::Char('p' | 'P') if offered(self, Action::People) => {
-                self.session.act(Action::People)
-            }
+            Key::Char('b' | 'B') if offered(self, Action::Bots) => self.act(Action::Bots),
+            Key::Char('p' | 'P') if offered(self, Action::People) => self.act(Action::People),
             _ => {}
         }
     }
