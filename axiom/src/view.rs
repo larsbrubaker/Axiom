@@ -79,6 +79,12 @@ impl State {
         !self.quality.clear
     }
 
+    /// Whether fingers play it. A phone's do from the start; any other screen says so by being
+    /// touched.
+    fn touch(&self) -> bool {
+        self.on_phone() || agg_gui::touch_state::touch_seen_this_session()
+    }
+
     /// Runs on by a frame of `dt` seconds, and says what should be heard.
     pub fn advance(&mut self, dt: f32) -> Heard {
         self.now += f64::from(dt);
@@ -94,7 +100,7 @@ impl State {
             })
             .collect();
         // A touch screen's first finger also arrives as a mouse; count it once.
-        if !touched() {
+        if !self.touch() {
             fingers.extend(self.mouse.map(|at| Finger { id: MOUSE, at }));
         }
         self.spent.retain(|id| fingers.iter().any(|f| f.id == *id));
@@ -103,7 +109,7 @@ impl State {
             let tilt = agg_gui::tilt::reading();
             return controller.advance(dt, self.now, &fingers, tilt, self.size);
         }
-        if touched() && !self.session.hands.picked {
+        if self.touch() && !self.session.hands.picked {
             // Nobody is made to steer in a way they did not pick.
             fingers.clear();
         }
@@ -156,7 +162,7 @@ impl State {
 
     fn room(&self) -> Room<'_> {
         Room {
-            touch: touched(),
+            touch: self.touch(),
             party: self.party.as_ref(),
         }
     }
@@ -187,10 +193,6 @@ impl State {
             _ => {}
         }
     }
-}
-
-fn touched() -> bool {
-    agg_gui::touch_state::touch_seen_this_session()
 }
 
 fn vec(p: Point) -> Vec2 {
@@ -340,5 +342,24 @@ impl Widget for ArenaView {
             _ => return EventResult::Ignored,
         }
         EventResult::ConsumedQuiet
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_phone_is_asked_how_it_steers_before_anyone_touches_it() {
+        let state = State::share();
+        let asked = |s: &State| {
+            let all = hud::buttons(&s.session, s.size, s.room());
+            all.iter().any(|b| matches!(b.action, Action::Steer(_)))
+        };
+        let mut state = state.borrow_mut();
+        state.size = Vec2::new(844.0, 390.0);
+        assert!(!asked(&state), "a computer has keys");
+        state.quality = Quality::PHONE;
+        assert!(asked(&state));
     }
 }
