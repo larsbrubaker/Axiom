@@ -6,4 +6,5 @@ echo "== fmt";    cargo fmt -p axiom -p axiom-web -p axiom-native -p axiom-mcp -
 echo "== clippy"; cargo clippy --workspace --all-targets -- -D warnings
 echo "== tests";  cargo test --workspace
 echo "== wasm";   cargo check -p axiom-web --target wasm32-unknown-unknown
+echo "== same";   node scripts/same.mjs
 echo "gates: all passed"

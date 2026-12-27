@@ -670,7 +670,6 @@ name = "box2d-rust"
 version = "1.4.0"
 dependencies = [
  "rayon-core",
- "web-time",
 ]
 
 [[package]]

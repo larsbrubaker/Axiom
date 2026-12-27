@@ -22,7 +22,8 @@ undocumented_unsafe_blocks = "deny"
 
 [workspace.dependencies]
 axiom = { path = "axiom" }
-box2d-rust = { path = "../box2d-rust" }
+# Without its clock, which only times its own work: a simulation asks nothing of the machine it is on.
+box2d-rust = { path = "../box2d-rust", default-features = false }
 gfg-scene = { path = "../GFG-Engine/crates/gfg-scene" }
 gfg-toy = { path = "../GFG-Engine/crates/gfg-toy" }
 gfg-mcp = { path = "../GFG-Engine/crates/gfg-mcp" }

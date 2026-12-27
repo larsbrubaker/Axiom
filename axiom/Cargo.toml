@@ -15,5 +15,14 @@ gfg-pad = { workspace = true }
 agg-gui = { workspace = true }
 glam = { workspace = true }
 
+[[example]]
+name = "fingerprint"
+path = "examples/fingerprint/main.rs"
+
+[[example]]
+name = "fingerprint_web"
+path = "examples/fingerprint/web.rs"
+crate-type = ["cdylib"]
+
 [lints]
 workspace = true
