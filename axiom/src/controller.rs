@@ -288,7 +288,11 @@ impl Controller {
             let next = self.face.mode.next();
             let (press, words) = match self.face.mode {
                 Mode::Flag => (Press::Side, "Swap side".to_string()),
-                // No rivals there: the way back to the games instead.
+                // No rivals there: the way back to the games instead, which after one is with
+                // the missions.
+                Mode::Mine(_) if self.face.stage == Stage::Over => {
+                    (Press::Missions, "Missions".into())
+                }
                 Mode::Mine(_) => (Press::Play(Mode::default()), "Games".into()),
                 _ => (Press::Bots, format!("{} rival{several}", self.face.bots)),
             };
@@ -314,10 +318,18 @@ impl Controller {
         out
     }
 
+    /// Whether it steers by tilt and has none yet: a tap brings it.
+    fn is_untilted(&self) -> bool {
+        self.wants_tilt() && self.steering.tilt_silent()
+    }
+
     /// Whether every mission is there to pick from: only between games down the mine.
     fn is_choosing(&self) -> bool {
         let mine = self.face.mode.mission().is_some() && self.face.ship.is_some();
-        self.missions && mine && self.face.stage == Stage::Lobby && self.trouble().is_none()
+        self.missions
+            && mine
+            && self.face.stage != Stage::Play
+            && (self.trouble().is_none() || self.is_untilted())
     }
 
     /// Every mission by its number, and the way back.
@@ -351,14 +363,24 @@ impl Controller {
             }
         };
         let mut all: Vec<_> = (0..MISSIONS.len()).map(button).collect();
-        all.push(Button {
-            at: Vec2::new(left, foot - one.y - gap),
-            size: Vec2::new(2.0 * wide + gap, one.y),
-            action: Press::Missions,
-            words: "Back".into(),
-            lit: false,
-            edge: None,
-        });
+        let below = [
+            (Press::Missions, "Back"),
+            (Press::Play(Mode::default()), "Games"),
+        ];
+        let half = Vec2::new(2.0 * wide + gap, one.y);
+        all.extend(
+            below
+                .into_iter()
+                .enumerate()
+                .map(|(i, (action, words))| Button {
+                    at: Vec2::new(left + i as f32 * (half.x + gap), foot - one.y - gap),
+                    size: half,
+                    action,
+                    words: words.into(),
+                    lit: false,
+                    edge: None,
+                }),
+        );
         all
     }
 
@@ -374,7 +396,7 @@ impl Controller {
             State::Opening => ("Finding the game...", "Check that you are online"),
             State::Open if self.foreign => ("Another version", "Load the page again on both"),
             State::Open if !self.is_heard() => ("Waiting for the big screen", "Is it still open?"),
-            State::Open if self.wants_tilt() && self.steering.tilt_silent() => {
+            State::Open if self.is_untilted() => {
                 ("Tap once for tilt", "Allow motion if the phone asks")
             }
             State::Open if self.face.stage != Stage::Lobby && self.face.ship.is_none() => {
@@ -508,9 +530,17 @@ mod tests {
 
     #[test]
     fn a_phone_can_pick_any_mission() {
+        for stage in [Stage::Lobby, Stage::Over] {
+            for steer in [Steer::Swipe, Steer::Tilt] {
+                pick(stage, steer);
+            }
+        }
+    }
+
+    fn pick(stage: Stage, steer: Steer) {
         let face = Face {
             mode: Mode::Mine(0),
-            stage: Stage::Lobby,
+            stage,
             ship: Some(0),
             ..Face::default()
         };
@@ -521,7 +551,7 @@ mod tests {
             (844.0, 390.0),
         ] {
             let size = Vec2::from(size);
-            let mut phone = Controller::told(face, Some(Steer::Swipe));
+            let mut phone = Controller::told(face, Some(steer));
             let opens = phone.buttons(size);
             assert!(opens.iter().any(|b| b.action == Press::Missions));
             phone.press(Press::Missions);

@@ -345,7 +345,7 @@ fn no_level_has_a_way_out() {
                 run(&mut sim, 720, &[hand(x, y, false)]);
                 let end = sim.ship(0).at;
                 // Out of play it waits far away, which is not getting out.
-                let away = sim.rules().is_over() || end.x > 300.0;
+                let away = sim.rules().is_over() || !sim.rules().is_in(0);
                 let past = end.cmplt(low + 2.4).any() || end.cmpgt(high - 2.4).any();
                 if past && !away {
                     out.push(format!("{} from {at} by {x},{y}: {end}", mode.title()));
