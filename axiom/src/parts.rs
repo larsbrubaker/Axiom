@@ -10,12 +10,14 @@ use gfg_toy::{Material, Mesh, MeshId, ToyRenderer};
 use glam::{Quat, Vec2, Vec3};
 
 use crate::arena::{Arena, Fixture};
-use crate::{cavern, dock};
+use crate::{base, cavern, dock};
 
 /// How far past the arena's edge rock goes on: as far as a wide screen sees.
 const BEYOND: f32 = 14.0;
 
 pub struct Parts {
+    /// The arena these stand in.
+    arena: String,
     pub cavern: MeshId,
     /// The projectors, which stand still.
     pub fixed: MeshId,
@@ -24,6 +26,10 @@ pub struct Parts {
     /// Where a ship starts, and what of it shines in the ship's colour.
     pub dock: MeshId,
     pub dock_lights: MeshId,
+    /// Where a side's core hangs, what of that shines, and the cage round a core of radius 1.
+    pub base: MeshId,
+    pub base_lights: MeshId,
+    pub cage: MeshId,
     pub ship: ShipParts,
     /// A bar along x, a unit long and a unit in radius.
     pub bar: MeshId,
@@ -285,13 +291,34 @@ impl ShipParts {
     }
 }
 
+/// What stands still in an arena, and the lights on it.
+fn fixtures(arena: &Arena) -> (Mesh, Mesh) {
+    let (mut fixed, mut lights) = (Mesh::new(), Mesh::new());
+    for f in &arena.lamps {
+        let toward = arena.ring.map_or(1.0, |r| (r.y - f.at.y).signum());
+        lamp(&mut fixed, &mut lights, f, toward);
+    }
+    (fixed, lights)
+}
+
 impl Parts {
-    pub fn new(arena: &Arena, renderer: &mut ToyRenderer) -> Parts {
-        let (mut fixed, mut fixed_lights) = (Mesh::new(), Mesh::new());
-        for f in &arena.lamps {
-            let toward = arena.ring.map_or(1.0, |r| (r.y - f.at.y).signum());
-            lamp(&mut fixed, &mut fixed_lights, f, toward);
+    /// Puts another arena round them, if it is another.
+    pub fn stand_in(&mut self, arena: &Arena, renderer: &mut ToyRenderer) {
+        if self.arena == arena.name {
+            return;
         }
+        for old in [self.cavern, self.fixed, self.fixed_lights] {
+            renderer.remove(old);
+        }
+        let (fixed, lights) = fixtures(arena);
+        self.arena = arena.name.clone();
+        self.cavern = renderer.add(cavern::mesh(arena, BEYOND));
+        (self.fixed, self.fixed_lights) = (renderer.add(fixed), renderer.add(lights));
+    }
+
+    pub fn new(arena: &Arena, renderer: &mut ToyRenderer) -> Parts {
+        let (fixed, fixed_lights) = fixtures(arena);
+        let (base, base_lights) = base::base();
         let (dock, dock_lights) = dock::dock();
         let mut dot = Mesh::new();
         dot.ball(Vec3::ZERO, 1.0, plain(Material::Paper));
@@ -306,11 +333,15 @@ impl Parts {
             plain(Material::Paper),
         );
         Parts {
+            arena: arena.name.clone(),
             cavern: renderer.add(cavern::mesh(arena, BEYOND)),
             fixed: renderer.add(fixed),
             fixed_lights: renderer.add(fixed_lights),
             dock: renderer.add(dock),
             dock_lights: renderer.add(dock_lights),
+            base: renderer.add(base),
+            base_lights: renderer.add(base_lights),
+            cage: renderer.add(base::cage()),
             ship: ShipParts::new(renderer),
             bar: renderer.add(bar()),
             dot: renderer.add(dot),

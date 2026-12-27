@@ -8,29 +8,29 @@ use gfg_toy::mesh::At;
 use gfg_toy::{Material, Mesh};
 use glam::{Quat, Vec2, Vec3};
 
-type Look = (Material, Vec3);
+pub type Look = (Material, Vec3);
 
 /// Where a ship's middle rests, above the middle of the notch.
 pub const SEAT: f32 = 0.51;
 
-fn brass() -> Look {
+pub fn brass() -> Look {
     (Material::Metal, srgb(0xA8702C))
 }
 
-fn bronze() -> Look {
+pub fn bronze() -> Look {
     (Material::Metal, srgb(0x5E3820))
 }
 
-fn iron() -> Look {
+pub fn iron() -> Look {
     (Material::Lacquer, srgb(0x12141A))
 }
 
-fn lamp() -> Look {
+pub fn lamp() -> Look {
     (Material::Paper, Vec3::ONE)
 }
 
 /// A box from one corner to the other, `z` its middle and `deep` its depth.
-fn block(m: &mut Mesh, low: (f32, f32), high: (f32, f32), (z, deep): (f32, f32), look: Look) {
+pub fn block(m: &mut Mesh, low: (f32, f32), high: (f32, f32), (z, deep): (f32, f32), look: Look) {
     let size = Vec3::new(high.0 - low.0, high.1 - low.1, deep);
     let middle = Vec3::new((low.0 + high.0) / 2.0, (low.1 + high.1) / 2.0, z);
     let round = (size.min_element() * 0.3).min(0.05);

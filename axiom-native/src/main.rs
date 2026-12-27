@@ -7,6 +7,7 @@ use std::time::Instant;
 
 use agg_gui::App;
 use agg_gui_shell::{Frame, RedrawPolicy, ShellConfig, ShellError, ShellHost};
+use axiom::mode::Mode;
 use axiom::run::{Session, Setup};
 use axiom::view::{ArenaView, Shared, State};
 
@@ -43,7 +44,8 @@ fn main() -> Result<(), ShellError> {
             config = config.with_screenshot(path, number(0).unwrap_or(60));
             if let Some(bots) = number(1) {
                 let bots = bots.clamp(1, 4) as usize;
-                state.borrow_mut().session = Session::new(Setup { people: 0, bots });
+                state.borrow_mut().session =
+                    Session::new(Mode::default(), Setup { people: 0, bots });
             }
         }
     }

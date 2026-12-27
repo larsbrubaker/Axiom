@@ -159,6 +159,10 @@ impl State {
                 self.session.act(Action::Again)
             }
             Key::Enter if offered(self, Action::Again) => self.session.act(Action::Again),
+            Key::Char('g' | 'G') if self.session.stage() == Stage::Lobby => {
+                let next = self.session.mode.next();
+                self.session.act(Action::Play(next))
+            }
             Key::Char('b' | 'B') if offered(self, Action::Bots) => self.session.act(Action::Bots),
             Key::Char('p' | 'P') if offered(self, Action::People) => {
                 self.session.act(Action::People)
@@ -247,6 +251,9 @@ impl Widget for ArenaView {
         let mut state = self.state.borrow_mut();
         state.size = Vec2::new(w as f32, h as f32);
         let aspect = state.size.x / state.size.y.max(1.0);
+        if let Scene::Arena(set) = &mut self.scene {
+            set.stand_in(&state.session.arena, &mut self.renderer.borrow_mut());
+        }
         let (toy, lights) = match (&self.scene, &state.controller) {
             (Scene::Console(console), Some(c)) => console.toy(&c.shown(), aspect),
             (Scene::Arena(set), _) => (

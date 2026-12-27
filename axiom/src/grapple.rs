@@ -59,6 +59,16 @@ pub const KEEP_AWAY_BALL: Kind = Kind {
     kick: 0.5048,
 };
 
+/// A side's core: nearly as heavy as a ship, so it is slow to haul and does not fly far.
+pub const CORE: Kind = Kind {
+    radius: 0.46,
+    mass: 0.85,
+    bounce: 0.25,
+    wind_to: 10.0,
+    kick: 0.3,
+    ..KEEP_AWAY_BALL
+};
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Moving {
     pub at: Vec2,

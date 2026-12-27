@@ -8,7 +8,7 @@ use glam::Vec2;
 
 use crate::board::{self, Room};
 use crate::flight::HZ;
-use crate::run::{ink, Action, Session, NAMES};
+use crate::run::{ink, Action, Session};
 use crate::wire::Stage;
 
 pub const PAPER: Color = Color::rgba(0.88, 0.95, 1.0, 1.0);
@@ -32,6 +32,8 @@ impl<A> Button<A> {
     }
 
     pub fn draw(&self, ctx: &mut dyn DrawCtx, u: f32) {
+        // No bigger than it was made for.
+        let u = u.min(self.size.y / 38.0);
         let fill = if self.lit {
             CYAN.with_alpha(0.42)
         } else {
@@ -105,7 +107,7 @@ pub fn plate(ctx: &mut dyn DrawCtx, at: Vec2, size: Vec2, r: f32, fill: Color, e
 
 pub fn draw(ctx: &mut dyn DrawCtx, session: &Session, size: Vec2, room: Room) {
     let u = unit(size);
-    let rules = session.sim.rules();
+    let (rules, mode) = (session.sim.rules(), session.mode);
     let cx = size.x / 2.0;
     let left = rules.left.div_ceil(HZ);
     let hurry = rules.running && left <= 10;
@@ -122,11 +124,15 @@ pub fn draw(ctx: &mut dyn DrawCtx, session: &Session, size: Vec2, room: Room) {
             if hurry { red } else { PAPER },
         );
         scores(ctx, session, size, u);
+        pointers(ctx, session, size, u);
     }
     if rules.is_over() {
         let who = rules.leader();
-        let words = who.map_or("A draw".to_string(), |w| format!("{} wins", NAMES[w]));
-        let color = who.map_or(PAPER, ink);
+        let words = who.map_or("A draw".to_string(), |w| match mode.is_teams() {
+            true => format!("{} team wins", mode.name(w)),
+            false => format!("{} wins", mode.name(w)),
+        });
+        let color = who.map_or(PAPER, |w| ink(mode, w));
         text(
             ctx,
             &words,
@@ -138,7 +144,7 @@ pub fn draw(ctx: &mut dyn DrawCtx, session: &Session, size: Vec2, room: Room) {
     } else if session.stage() == Stage::Lobby {
         board::draw(ctx, session, size, room);
     } else if rules.bonus {
-        let color = rules.owner.map_or(CYAN, ink);
+        let color = rules.owner.map_or(CYAN, |w| ink(mode, w));
         text(ctx, "Bonus!", (cx, top - 30.0 * u), 22.0 * u, size.x, color);
     }
     for b in buttons(session, size, room) {
@@ -149,15 +155,23 @@ pub fn draw(ctx: &mut dyn DrawCtx, session: &Session, size: Vec2, room: Room) {
 
 /// A plate for each seat, along the top on either side of the clock.
 fn scores(ctx: &mut dyn DrawCtx, session: &Session, size: Vec2, u: f32) {
-    let rules = session.sim.rules();
+    let (rules, mode) = (session.sim.rules(), session.mode);
     let seats = rules.scores.len();
+    // Whose the ball is, or who is making off with a core.
+    let has = |side: usize| match mode.is_teams() {
+        true => (0..rules.lots.len()).any(|i| {
+            let holder = session.sim.holder(i).map(|h| mode.side(h));
+            rules.lots[i].side != Some(side) && holder == Some(side)
+        }),
+        false => rules.owner == Some(side),
+    };
     let gap = 8.0 * u;
     let one = Vec2::new(((size.x - 5.0 * gap) / 4.0).min(118.0 * u), 44.0 * u);
     // On an upright phone the clock needs the top row to itself.
     let room = size.x / 2.0 - 60.0 * u;
     let beside = seats.div_ceil(2) as f32 * (one.x + gap) <= room;
     let top = size.y - gap - one.y - if beside { 0.0 } else { 46.0 * u };
-    for (who, name) in NAMES.iter().enumerate().take(seats) {
+    for who in 0..seats {
         let x = if beside {
             let from_right = who % 2 == 1;
             let out = (who / 2) as f32 * (one.x + gap) + gap;
@@ -170,8 +184,8 @@ fn scores(ctx: &mut dyn DrawCtx, session: &Session, size: Vec2, u: f32) {
             let wide = seats as f32 * (one.x + gap) - gap;
             (size.x - wide) / 2.0 + who as f32 * (one.x + gap)
         };
-        let color = ink(who);
-        let owns = rules.owner == Some(who);
+        let color = ink(mode, who);
+        let owns = has(who);
         let fill = if owns { color.with_alpha(0.55) } else { SHADE };
         plate(ctx, Vec2::new(x, top), one, 7.0 * u, fill, color);
         let cx = x + one.x / 2.0;
@@ -179,6 +193,55 @@ fn scores(ctx: &mut dyn DrawCtx, session: &Session, size: Vec2, u: f32) {
         let score = rules.scores[who].to_string();
         text(ctx, &score, (cx, top + 8.0 * u), 21.0 * u, most, PAPER);
         let shade = if owns { PAPER } else { color };
-        text(ctx, name, (cx, top + 30.0 * u), 10.5 * u, most, shade);
+        text(
+            ctx,
+            mode.name(who),
+            (cx, top + 30.0 * u),
+            10.5 * u,
+            most,
+            shade,
+        );
+    }
+}
+
+/// At the picture's edge, which way a core that is out of it lies.
+fn pointers(ctx: &mut dyn DrawCtx, session: &Session, size: Vec2, u: f32) {
+    let seen = session.camera().view_proj(size.x / size.y.max(1.0));
+    // Clear of the scores along the top.
+    let (low, high) = (
+        Vec2::splat(26.0 * u),
+        size - Vec2::new(26.0, if size.x > size.y { 78.0 } else { 124.0 }) * u,
+    );
+    for (i, lot) in session.sim.rules().lots.iter().enumerate() {
+        let Some(side) = lot.side else {
+            continue;
+        };
+        let at = seen.project_point3(session.thing_at(i).extend(0.0));
+        let at = (at.truncate() + 1.0) / 2.0 * size;
+        if at.cmpge(Vec2::ZERO).all() && at.cmple(size).all() {
+            continue;
+        }
+        let edge = at.clamp(low, high);
+        let way = (at - edge).normalize_or(Vec2::X) * 15.0 * u;
+        let color = ink(session.mode, side);
+        ctx.begin_path();
+        ctx.circle(edge.x.into(), edge.y.into(), (20.0 * u).into());
+        ctx.set_fill_color(SHADE);
+        ctx.fill();
+        let points = [
+            way,
+            way.perp() * 0.7 - way * 0.6,
+            way.perp() * -0.7 - way * 0.6,
+        ];
+        ctx.begin_path();
+        for (i, p) in points.map(|p| edge + p).into_iter().enumerate() {
+            match i {
+                0 => ctx.move_to(p.x.into(), p.y.into()),
+                _ => ctx.line_to(p.x.into(), p.y.into()),
+            }
+        }
+        ctx.close_path();
+        ctx.set_fill_color(color);
+        ctx.fill();
     }
 }

@@ -1,7 +1,7 @@
 //! What a frame of the game sounds like, and feels like on a phone: how loud what goes on is, and
 //! what just happened. A shell with a speaker plays it; `wire` carries what happened to a phone.
 
-use crate::keepaway::Call;
+use crate::rules::Call;
 use crate::run::Session;
 use crate::sim::Event;
 
@@ -19,6 +19,12 @@ pub enum Tone {
     Miss,
     /// The ball began to earn the bonus.
     Bonus,
+    /// A core was taken from its base; one is back in it.
+    Taken,
+    Home,
+    /// A point: ours, or anyone's to a screen they share; and one for the others.
+    Point,
+    Lost,
     /// The game begins.
     Go,
     /// The last stretch; one of the last seconds; the end.
@@ -55,6 +61,9 @@ pub fn tone(event: &Event) -> Option<Tone> {
         Event::Grab { from: Some(_), .. } => Tone::Steal,
         Event::Throw { speed, .. } => Tone::Throw((speed / FAST).min(1.0)),
         Event::Miss(_) => Tone::Miss,
+        Event::Taken(_) => Tone::Taken,
+        Event::Home(_) => Tone::Home,
+        Event::Point { .. } => Tone::Point,
         Event::Call(Call::Bell) => Tone::Bell,
         Event::Call(Call::Beep) => Tone::Beep,
         Event::Call(Call::Over) => Tone::Over,

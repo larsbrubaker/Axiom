@@ -5,7 +5,7 @@
 //! The game, the same on every machine:
 //! - `arena`: a level, read from `levels/`.
 //! - `flight`, `grapple`: what a ship and its beam do in a tick, with the original's numbers.
-//! - `keepaway`: the rules of holding the ball.
+//! - `mode`: the games there are; `rules`: how each is scored and won.
 //! - `sim`: all of that and the physics.
 //! - `nav`, `bot`: ships nobody is flying.
 //!
@@ -13,7 +13,7 @@
 //! - `hands`: keys, gamepad and thumbs, turned into commands.
 //! - `run`: a sitting: the game, the camera, sparks. `crew`: whose hands fly what.
 //! - `heard`: what it sounds like.
-//! - `cavern`, `parts`, `look`: the rock, the machines, and a frame of them for gfg-toy.
+//! - `cavern`, `parts` (`dock`, `base`), `look`: the rock, the machines, and a frame of them for gfg-toy.
 //! - `hud`: the words, `board`: the first screen's. `view`: the widget with all of it.
 //!
 //! Phones as controllers:
@@ -21,6 +21,7 @@
 //! - `controller`: a phone's end, and `console`: what it looks like.
 
 pub mod arena;
+mod base;
 pub mod board;
 pub mod bot;
 pub mod cavern;
@@ -33,11 +34,12 @@ pub mod grapple;
 pub mod hands;
 pub mod heard;
 pub mod hud;
-pub mod keepaway;
 pub mod look;
+pub mod mode;
 pub mod nav;
 pub mod parts;
 pub mod party;
+pub mod rules;
 pub mod run;
 pub mod sim;
 pub mod view;

@@ -13,12 +13,9 @@ pub use crate::crew::Setup;
 use crate::crew::{Crew, Pilot, SHIPS};
 use crate::flight::{DT, RADIUS};
 use crate::hands::{Finger, Hands};
+use crate::mode::Mode;
 use crate::sim::{Command, Event, Saved, Sim};
 use crate::wire::Stage;
-
-/// The ships' colours, sRGB, by seat.
-pub const COLORS: [u32; 4] = [0x3F8CFF, 0xFF3B26, 0xFFC81A, 0xC24BFF];
-pub const NAMES: [&str; 4] = ["Blue", "Red", "Gold", "Violet"];
 
 pub const FOV: f32 = 0.5;
 /// The nearest the camera comes: half the picture's shorter side, metres.
@@ -38,8 +35,12 @@ const MOST_SPARKS: usize = 90;
 pub enum Action {
     /// Everyone to the docks and off again.
     Again,
+    /// Another game.
+    Play(Mode),
     Bots,
     People,
+    /// Whoever flies this ship goes over to the other side.
+    Side(usize),
     /// How whoever is at a touch screen steers.
     Steer(Steer),
 }
@@ -98,6 +99,7 @@ struct Seen {
 }
 
 pub struct Session {
+    pub mode: Mode,
     pub arena: Arena,
     pub sim: Sim,
     pub setup: Setup,
@@ -125,18 +127,20 @@ pub struct Session {
 
 impl Default for Session {
     fn default() -> Session {
-        Session::new(Setup::ALONE)
+        Session::new(Mode::default(), Setup::ALONE)
     }
 }
 
 impl Session {
-    pub fn new(setup: Setup) -> Session {
-        let arena = Arena::round_one();
+    pub fn new(mode: Mode, setup: Setup) -> Session {
+        let setup = filled(mode, setup);
+        let arena = Arena::of(mode);
         let bots = Bots::new(&arena);
-        let sim = Sim::new(&arena, setup.ships());
+        let sim = Sim::new(&arena, mode, setup.ships());
         let mut crew = Crew::default();
         crew.board(setup);
         let mut session = Session {
+            mode,
             arena,
             sim,
             setup,
@@ -163,7 +167,7 @@ impl Session {
     fn settle(&mut self) {
         let ships = self.sim.ships().len();
         self.looks = vec![Looks::STILL; ships];
-        self.seen = (0..=ships)
+        self.seen = (0..ships + self.sim.things())
             .map(|i| Seen {
                 was: self.at_now(i),
                 now: self.at_now(i),
@@ -201,6 +205,13 @@ impl Session {
                 self.waiting = false;
                 self.round = self.round.wrapping_add(1);
             }
+            Action::Play(mode) => {
+                if self.mode != mode {
+                    self.mode = mode;
+                    self.arena = Arena::of(mode);
+                }
+            }
+            Action::Side(ship) => self.crew.change_sides(ship),
             Action::Bots => self.setup = self.setup.more_bots(),
             Action::People => {
                 self.setup = self.setup.with_people(3 - self.setup.people.min(2));
@@ -211,7 +222,8 @@ impl Session {
 
     /// A new game, everyone in the docks.
     fn dock(&mut self) {
-        self.sim = Sim::new(&self.arena, self.setup.ships());
+        self.setup = filled(self.mode, self.setup);
+        self.sim = Sim::new(&self.arena, self.mode, self.setup.ships());
         self.bots = Bots::new(&self.arena);
         self.crew.board(self.setup);
         self.hands.level();
@@ -327,7 +339,6 @@ impl Session {
     }
 
     fn show(&mut self, event: &Event) {
-        let ships = self.sim.ships().len();
         match *event {
             Event::Knock { at, hard } => {
                 let n = (hard * 1.2).min(14.0) as usize;
@@ -335,19 +346,38 @@ impl Session {
             }
             Event::Grab { who, from } => {
                 let n = if from.is_some() { 16 } else { 6 };
-                self.burst(self.at_now(ships), n, 3.0, Some(who));
+                self.burst(self.reached(who), n, 3.0, Some(who));
             }
             Event::Throw { who, speed } => {
                 self.burst(
-                    self.at_now(ships),
+                    self.reached(who),
                     (speed * 0.8) as usize,
                     speed * 0.25,
                     Some(who),
                 );
             }
             Event::Miss(who) => self.looks[who].missed = 0.0,
-            Event::Call(_) => {}
+            Event::Home(side) => {
+                let at = self.sim.rules().lots.iter().find(|l| l.side == Some(side));
+                if let Some(at) = at.map(|l| l.home) {
+                    self.burst(at, 20, 4.0, Some(side));
+                }
+            }
+            Event::Point { side, by, .. } => {
+                let base = self.sim.rules().lots.iter().find(|l| l.side == Some(side));
+                let at = base.map_or(self.at_now(by), |l| l.home);
+                self.burst(at, 40, 7.0, Some(side));
+            }
+            Event::Taken(_) | Event::Call(_) => {}
         }
+    }
+
+    /// The thing a ship's beam has, or has just let go of: the nearest.
+    fn reached(&self, who: usize) -> Vec2 {
+        let (me, ships) = (self.at_now(who), self.sim.ships().len());
+        let all = (ships..self.seen.len()).map(|i| self.at_now(i));
+        all.min_by(|a, b| a.distance(me).total_cmp(&b.distance(me)))
+            .unwrap_or(me)
     }
 
     /// Anything between 0 and 1; only for show.
@@ -412,7 +442,13 @@ impl Session {
 
     /// Before anyone flies: the docks, low in the picture, the game's name over them.
     fn docked(&self, aspect: f32) -> (Vec2, f32) {
-        let starts = self.arena.starts.iter();
+        // An upright picture has no room for both sides of a wide arena: there it is the side of
+        // whoever is here.
+        let mine = (0..self.sim.ships().len()).find(|i| !self.is_bot(*i));
+        let side = mine.filter(|_| self.mode.is_teams() && aspect < 1.0);
+        let starts = (self.arena.starts.iter().enumerate())
+            .filter(|(i, _)| side.is_none_or(|s| i % 2 == s % 2))
+            .map(|(_, at)| at);
         let (low, high) = starts.fold((Vec2::INFINITY, Vec2::NEG_INFINITY), |(l, h), p| {
             (l.min(*p), h.max(*p))
         });
@@ -421,15 +457,19 @@ impl Session {
         ((low + high) / 2.0 + Vec2::Y * half * 0.37, half)
     }
 
-    /// The middle and half height of the picture that has everyone in it: the ball, and whoever a
-    /// person flies, and a little of where each is going.
+    /// The middle and half height of the picture that has everyone in it: what is loose, and
+    /// whoever a person flies, and a little of where each is going.
     fn frame(&self, aspect: f32) -> (Vec2, f32) {
         if self.stage() == Stage::Lobby {
             return self.docked(aspect);
         }
         let ships = self.sim.ships().len();
         let people = (0..ships).filter(|i| !self.is_bot(*i) || self.is_show());
-        let all = people.map(|i| self.sim.ship(i)).chain([self.sim.thing(0)]);
+        let lots = self.sim.rules().lots.iter().enumerate();
+        let loose = lots
+            .filter(|(_, l)| !l.hung)
+            .map(|(i, _)| self.sim.thing(i));
+        let all = people.map(|i| self.sim.ship(i)).chain(loose);
         let (low, high) = all
             .flat_map(|m| [m.at, m.at + m.v * 0.3])
             .fold((Vec2::INFINITY, Vec2::NEG_INFINITY), |(l, h), p| {
@@ -486,20 +526,31 @@ impl Session {
         self.between(who)
     }
 
-    pub fn ball_at(&self) -> Vec2 {
-        self.between(self.sim.ships().len())
+    pub fn thing_at(&self, thing: usize) -> Vec2 {
+        self.between(self.sim.ships().len() + thing)
     }
 
     /// How tight a ship's beam is drawn: where it leaves the hull.
-    pub fn beam_from(&self, who: usize) -> Vec2 {
-        let (at, to) = (self.ship_at(who), self.ball_at());
+    pub fn beam_from(&self, who: usize, to: Vec2) -> Vec2 {
+        let at = self.ship_at(who);
         at + (to - at).normalize_or_zero() * RADIUS * 0.7
     }
 }
 
+/// Sides are always full: bots make up what people do not.
+fn filled(mode: Mode, setup: Setup) -> Setup {
+    match mode.is_teams() {
+        true => Setup {
+            bots: SHIPS - setup.people.min(SHIPS),
+            ..setup
+        },
+        false => setup,
+    }
+}
+
 /// A seat's colour for lettering.
-pub fn ink(who: usize) -> Color {
-    let c = COLORS[who % COLORS.len()];
+pub fn ink(mode: Mode, who: usize) -> Color {
+    let c = mode.rgb(who);
     let part = |shift: u32| ((c >> shift) & 255) as f32 / 255.0;
     Color::rgba(part(16), part(8), part(0), 1.0)
 }
@@ -558,6 +609,22 @@ mod tests {
     }
 
     #[test]
+    fn another_game_has_its_own_ground_and_full_sides() {
+        let mut s = Session::default();
+        s.act(Action::Play(Mode::Flag));
+        assert_eq!((s.setup.bots, s.sim.ships().len()), (3, 4));
+        assert_eq!((s.sim.things(), s.sim.rules().scores.len()), (2, 2));
+        // It goes over to the other side, and is there again in the next game.
+        s.act(Action::Side(0));
+        s.act(Action::Again);
+        assert!(s.is_bot(0) && !s.is_bot(1));
+        run(&mut s, 200);
+        assert_eq!(s.stage(), Stage::Lobby);
+        s.act(Action::Play(Mode::KeepAway));
+        assert_eq!((s.sim.things(), s.sim.rules().scores.len()), (1, 4));
+    }
+
+    #[test]
     fn bots_wait_for_the_first_move() {
         let mut s = Session::default();
         (0..200).for_each(|_| drop(s.step()));
@@ -585,7 +652,7 @@ mod tests {
                 s.look(1.0 / 60.0, aspect);
             }
             let m = s.camera().view_proj(aspect);
-            for at in [s.ship_at(0), s.ball_at()] {
+            for at in [s.ship_at(0), s.thing_at(0)] {
                 let p = m.project_point3(at.extend(0.0));
                 assert!(p.x.abs() < 1.0 && p.y.abs() < 1.0, "{aspect}: {p}");
             }

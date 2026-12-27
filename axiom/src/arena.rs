@@ -8,10 +8,15 @@
 //! - `lamp x y  x y ...`: a projector, the same way.
 //! - `start x y`: where a ship begins, on its pad. In seat order.
 //! - `ball x y`: where the ball begins.
+//! - `core x y`: a side's base, where its core hangs. In side order.
+//! - `via x y`: a way round that the second ship of a side may take: not the shortest.
 //! - `zone x y ...`: the outline of where the ball earns the bonus; `ring x y`: the ring round it.
 //! - `light x y z  reach strength  r g b`: a lamp in the cavern, for the picture only.
 
 use glam::{Vec2, Vec3};
+
+use crate::mode::Mode;
+use crate::rules::Lot;
 
 pub type Outline = Vec<Vec2>;
 
@@ -38,17 +43,39 @@ pub struct Arena {
     pub lamps: Vec<Fixture>,
     pub starts: Vec<Vec2>,
     pub ball: Vec2,
+    pub cores: Vec<Vec2>,
+    pub via: Option<Vec2>,
     pub zone: Outline,
     pub ring: Option<Vec2>,
     pub lights: Vec<Light>,
 }
 
 const ROUND_ONE: &str = include_str!("../levels/round_one.arena");
+const TWIN_FURNACES: &str = include_str!("../levels/twin_furnaces.arena");
 
 impl Arena {
     /// The first of the original's Keep Away arenas for four.
     pub fn round_one() -> Arena {
         Arena::read(ROUND_ONE).expect("a level that ships with the game reads")
+    }
+
+    /// Where a game is played.
+    pub fn of(mode: Mode) -> Arena {
+        let text = match mode {
+            Mode::KeepAway => ROUND_ONE,
+            Mode::Flag => TWIN_FURNACES,
+        };
+        Arena::read(text).expect("a level that ships with the game reads")
+    }
+
+    /// What is loose in it at the start.
+    pub fn lots(&self, mode: Mode) -> Vec<Lot> {
+        match mode {
+            Mode::KeepAway => vec![Lot::at(self.ball, None)],
+            Mode::Flag => (self.cores.iter().enumerate())
+                .map(|(side, home)| Lot::at(*home, Some(side)))
+                .collect(),
+        }
     }
 
     /// Reads a level, or says which line is wrong.
@@ -95,6 +122,8 @@ impl Arena {
                 "pad" => arena.pads.push(fixture()?),
                 "lamp" => arena.lamps.push(fixture()?),
                 "start" => arena.starts.push(point()?),
+                "via" => arena.via = Some(point()?),
+                "core" => arena.cores.push(point()?),
                 "ball" => (arena.ball, has_ball) = (point()?, true),
                 "zone" => arena.zone = points(&n)?,
                 "ring" => arena.ring = Some(point()?),
@@ -113,7 +142,7 @@ impl Arena {
         match () {
             _ if arena.rocks.is_empty() => Err("a level needs rock".into()),
             _ if arena.starts.is_empty() => Err("a level needs somewhere to start".into()),
-            _ if !has_ball => Err("a level needs a ball".into()),
+            _ if !has_ball && arena.cores.is_empty() => Err("a level needs a ball or cores".into()),
             _ => Ok(arena),
         }
     }
@@ -183,6 +212,23 @@ mod tests {
         }
         // The rock closes the arena: nothing gets out past it.
         assert!(a.depth(Vec2::new(-17.0, 0.0)) > 0.0 && a.depth(Vec2::new(0.0, 18.0)) > 0.0);
+    }
+
+    #[test]
+    fn a_side_has_the_same_ground_as_the_other() {
+        let a = Arena::of(Mode::Flag);
+        assert_eq!((a.starts.len(), a.cores.len()), (4, 2));
+        let there = |p: Vec2| Vec2::new(-p.x, p.y);
+        assert!(a.cores[0].distance(there(a.cores[1])) < 0.01);
+        assert!(a.starts[0].distance(there(a.starts[1])) < 0.01);
+        for i in 0..4000 {
+            let p = Vec2::new((i % 80) as f32 * 0.3, (i / 80) as f32 * 0.4 - 10.0);
+            let (here, there) = (a.depth(p), a.depth(there(p)));
+            assert!((here - there).abs() < 0.02, "{p}: {here} and {there}");
+        }
+        for at in a.starts.iter().chain(&a.cores) {
+            assert!(a.depth(*at) < -0.7, "{at} is in the open");
+        }
     }
 
     #[test]

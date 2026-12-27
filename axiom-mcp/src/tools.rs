@@ -1,9 +1,10 @@
 //! The tools as a client reads them: names, what each is for, and its arguments.
 
+use axiom::mode::Mode;
 use gfg_mcp::ToolDescriptor;
 use serde_json::{json, Value};
 
-pub const HOW: &str = "Plays Axiom's Keep Away. Time stands still between calls: `new_game` with \
+pub const HOW: &str = "Plays Axiom. Time stands still between calls: `new_game` with \
 some ships, then `play` ticks (60 a second) with each ship's hands, asking for pictures as you go. \
 x is right, y up, in metres; a ship is 0.6 in radius. `eye` moves the camera to look at the art. \
 `keep` and `back` wind the game back exactly.";
@@ -29,6 +30,8 @@ pub fn all() -> Vec<ToolDescriptor> {
             "required": ["ship"]
         }
     });
+    let games: Vec<&str> = Mode::ALL.iter().map(|m| m.short()).collect();
+    let game = json!({"type": "string", "enum": games, "description": "Default Keep Away. In a game of two sides bots fill both to four ships."});
     let picture = json!({"type": "boolean", "description": "Picture the screen at the end."});
     let tool = |name: &str, about: &str, properties: Value| {
         let schema = json!({"type": "object", "properties": properties});
@@ -36,6 +39,7 @@ pub fn all() -> Vec<ToolDescriptor> {
     };
     vec![
         tool("new_game", "Starts a game over, every ship on its pad. Ships are numbered from 0, the bots after yours. With `ships` 0 the bots play by themselves.", json!({
+            "game": game,
             "ships": {"type": "integer", "minimum": 0, "maximum": 4, "description": "How many you fly. Default 1."},
             "bots": {"type": "integer", "minimum": 0, "maximum": 4, "description": "Default 0. Four ships at most."},
             "menu": {"type": "boolean", "description": "The screen's own hands, words and buttons, as a person has them, instead of yours."}
@@ -49,8 +53,8 @@ pub fn all() -> Vec<ToolDescriptor> {
         })),
         tool("screen", "Pictures the screen as it is now.", json!({"size": size})),
         tool("state", "Where every ship and the ball are, how fast, who holds what, the scores and the clock.", json!({})),
-        tool("place", "Puts a ship somewhere, or the ball if `ship` is left out.", json!({
-            "ship": {"type": "integer"}, "at": pair, "velocity": pair
+        tool("place", "Puts a ship somewhere, or a loose thing if `ship` is left out.", json!({
+            "ship": {"type": "integer"}, "thing": {"type": "integer"}, "at": pair, "velocity": pair
         })),
         tool("eye", "Looks from anywhere, without the words, until called with nothing.", json!({
             "from": {"type": "array", "items": {"type": "number"}, "description": "x, y, z; z is toward the camera."},
@@ -68,8 +72,8 @@ pub fn all() -> Vec<ToolDescriptor> {
             "steer": {"type": "string", "description": "tilt, swipe or stick; left out, it is asking which."},
             "stage": {"type": "string", "description": "lobby, play (unless told) or over."},
             "ship": {"type": "integer", "description": "0 to 3; left out, it waits for one."},
-            "score": {"type": "integer"},
-            "holds": {"type": "boolean"}, "winds": {"type": "boolean"}, "bonus": {"type": "boolean"}
+            "game": game, "score": {"type": "integer"}, "best": {"type": "integer", "description": "The best of the others' scores."},
+            "alarm": {"type": "boolean"}, "holds": {"type": "boolean"}, "winds": {"type": "boolean"}, "bonus": {"type": "boolean"}
         })),
     ]
 }

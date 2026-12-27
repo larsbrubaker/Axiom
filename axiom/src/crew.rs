@@ -64,14 +64,38 @@ pub struct Crew {
 }
 
 impl Crew {
-    /// Everyone to their ships for a new game.
+    /// Everyone to their ships for a new game: whoever has one keeps it if they can, and the rest
+    /// take the first that are free.
     pub fn board(&mut self, setup: Setup) {
-        let people = (0..setup.people).map(|i| match self.phones.get(i) {
-            Some(phone) => Pilot::Phone(*phone),
-            None => Pilot::Here(i),
-        });
-        let bots = (0..setup.bots).map(|_| Pilot::Bot);
-        self.pilots = people.chain(bots).collect();
+        let people: Vec<Pilot> = (0..setup.people)
+            .map(|i| match self.phones.get(i) {
+                Some(phone) => Pilot::Phone(*phone),
+                None => Pilot::Here(i),
+            })
+            .collect();
+        self.pilots.resize(setup.ships(), Pilot::Bot);
+        for pilot in &mut self.pilots {
+            if !people.contains(pilot) {
+                *pilot = Pilot::Bot;
+            }
+        }
+        for one in people {
+            if !self.pilots.contains(&one) {
+                if let Some(free) = self.pilots.iter_mut().find(|p| **p == Pilot::Bot) {
+                    *free = one;
+                }
+            }
+        }
+    }
+
+    /// Whoever flies `ship` goes over to the other side, in a game of two, every other ship being
+    /// on the same: into a bot's ship, or changing places with a person.
+    pub fn change_sides(&mut self, ship: usize) {
+        let others = (0..self.pilots.len()).filter(|i| i % 2 != ship % 2);
+        let bot = others.clone().find(|i| self.pilots[*i] == Pilot::Bot);
+        if let Some(to) = bot.or(others.clone().next()) {
+            self.pilots.swap(ship, to);
+        }
     }
 
     /// The ship a phone flies.
@@ -143,6 +167,24 @@ mod tests {
         assert_eq!(two.more_bots().bots, 0);
         assert_eq!(two.with_people(4), Setup { people: 4, bots: 0 });
         assert_eq!(two.with_people(4).more_bots().bots, 0);
+    }
+
+    #[test]
+    fn a_phone_that_changed_sides_stays_there() {
+        let mut crew = Crew::default();
+        let setup = Setup { people: 2, bots: 2 };
+        crew.gather(&[4, 6], false);
+        crew.board(setup);
+        assert_eq!((crew.ship(4), crew.ship(6)), (Some(0), Some(1)));
+        crew.change_sides(1);
+        crew.board(setup);
+        assert_eq!((crew.ship(4), crew.ship(6)), (Some(0), Some(2)));
+        // Fewer ships: it takes the first there is.
+        crew.board(Setup { people: 2, bots: 0 });
+        assert_eq!((crew.ship(4), crew.ship(6)), (Some(0), Some(1)));
+        // With nobody but people, two change places.
+        crew.change_sides(0);
+        assert_eq!((crew.ship(4), crew.ship(6)), (Some(1), Some(0)));
     }
 
     #[test]

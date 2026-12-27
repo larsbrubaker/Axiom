@@ -7,8 +7,10 @@ use agg_gui::event::{Key, Modifiers, MouseButton};
 use agg_gui::App;
 use axiom::board::STEERS;
 use axiom::controller::Controller;
+use axiom::crew::SHIPS;
 use axiom::flight::HZ;
-use axiom::run::{Session, Setup, NAMES};
+use axiom::mode::Mode;
+use axiom::run::{Session, Setup};
 use axiom::sim::{Command, Event, Saved};
 use axiom::view::{ArenaView, Shared, State};
 use axiom::wire::{Face, Stage};
@@ -64,12 +66,12 @@ impl Game {
             kept: HashMap::new(),
         };
         game.app.focus_first();
-        game.begin(Setup { people: 1, bots: 0 }, false);
+        game.begin(Mode::default(), Setup { people: 1, bots: 0 }, false);
         game
     }
 
-    fn begin(&mut self, setup: Setup, menu: bool) {
-        let mut session = Session::new(setup);
+    fn begin(&mut self, mode: Mode, setup: Setup, menu: bool) {
+        let mut session = Session::new(mode, setup);
         self.hands.clear();
         if !menu {
             self.hands.resize(setup.people, IDLE);
@@ -84,14 +86,14 @@ impl Game {
             "new_game" => {
                 let people = whole(v, "ships").unwrap_or(1);
                 let bots = whole(v, "bots").unwrap_or(0);
-                if !(1..=NAMES.len()).contains(&(people + bots)) {
+                if !(1..=SHIPS).contains(&(people + bots)) {
                     return Err("there are one to four ships, yours and bots together".into());
                 }
                 let menu = v.get("menu").and_then(Value::as_bool) == Some(true);
                 if menu && people == 0 {
                     return Err("the menu is for people: `ships` 1 or 2".into());
                 }
-                self.begin(Setup { people, bots }, menu);
+                self.begin(mode(v)?, Setup { people, bots }, menu);
                 Ok(ToolResult::json(self.report()))
             }
             "play" => self.play(v),
@@ -157,7 +159,8 @@ impl Game {
         for i in 1..=ticks {
             let events = self.tick(size);
             let tick = self.state.borrow().session.sim.tick();
-            happened.extend(events.iter().filter_map(|e| told(e, tick)));
+            let mode = self.state.borrow().session.mode;
+            happened.extend(events.iter().filter_map(|e| told(mode, e, tick)));
             if every.is_some_and(|n| i % n == 0) {
                 shots.push(self.easel.paint(&mut self.app, size)?);
             }
@@ -201,11 +204,15 @@ impl Game {
         {
             let sim = &mut self.state.borrow_mut().session.sim;
             let ships = sim.ships().len();
-            // The ball's body comes after the ships'.
-            let body = whole(v, "ship").unwrap_or(ships);
-            if body > ships {
-                return Err(format!("there are {ships} ships, numbered from 0"));
+            // The things' bodies come after the ships'.
+            let (ship, thing) = (whole(v, "ship"), whole(v, "thing").unwrap_or(0));
+            if ship.is_some_and(|s| s >= ships) || thing >= sim.things() {
+                let things = sim.things();
+                return Err(format!(
+                    "there are {ships} ships and {things} things, from 0"
+                ));
             }
+            let body = ship.unwrap_or(ships + thing);
             sim.place(body, at.into(), velocity.into());
         }
         Ok(ToolResult::json(self.report()))
@@ -241,14 +248,16 @@ impl Game {
             other => return Err(format!("no stage {other:?}")),
         };
         let face = Face {
+            mode: mode(v)?,
+            best: whole(v, "best").unwrap_or(0) as u32,
+            alarm: is("alarm"),
             stage,
-            ship: whole(v, "ship").filter(|s| *s < NAMES.len()),
+            ship: whole(v, "ship").filter(|s| *s < SHIPS),
             holds: is("holds"),
             winds: is("winds"),
             bonus: is("bonus"),
             score: whole(v, "score").unwrap_or(0) as u32,
             bots: 3,
-            ships: 4,
             left: 72,
             ..Face::default()
         };
@@ -300,20 +309,28 @@ impl Game {
             .map(|i| {
                 let (m, hold) = (s.sim.ship(i), s.sim.ships()[i].hold);
                 json!({
-                    "ship": i, "name": NAMES[i], "bot": s.is_bot(i),
+                    "ship": i, "name": s.mode.name(i), "bot": s.is_bot(i),
                     "at": round(m.at), "velocity": round(m.v),
                     "holds": hold.is_some(),
                     "winding": hold.map_or(0.0, |h| h.winding),
-                    "score": rules.scores[i],
                 })
             })
             .collect();
-        let ball = s.sim.thing(0);
+        let things: Vec<Value> = (0..s.sim.things())
+            .map(|i| {
+                let (m, lot) = (s.sim.thing(i), rules.lots[i]);
+                json!({
+                    "thing": i, "at": round(m.at), "velocity": round(m.v),
+                    "side": lot.side, "hung": lot.hung, "holder": s.sim.holder(i),
+                })
+            })
+            .collect();
         json!({
-            "tick": s.sim.tick(),
+            "game": s.mode.title(), "tick": s.sim.tick(),
             "seconds_left": f64::from(rules.left) / f64::from(HZ),
             "running": rules.running, "over": rules.is_over(),
-            "ball": {"at": round(ball.at), "velocity": round(ball.v), "owner": rules.owner, "bonus": rules.bonus},
+            "scores": rules.scores, "owner": rules.owner, "bonus": rules.bonus,
+            "things": things,
             "ships": ships,
             "hash": format!("{:016x}", s.sim.hash()),
         })
@@ -338,18 +355,34 @@ impl Game {
     }
 }
 
+/// The game asked for, by its short name.
+fn mode(v: &Value) -> Said<Mode> {
+    let named = text(v, "game");
+    let mut all = Mode::ALL.into_iter();
+    match all.find(|m| m.short().eq_ignore_ascii_case(&named)) {
+        Some(mode) => Ok(mode),
+        None if named.is_empty() => Ok(Mode::default()),
+        None => Err(format!("no game {named:?}")),
+    }
+}
+
 /// An event in words, but for the small knocks.
-fn told(event: &Event, tick: u32) -> Option<String> {
+fn told(mode: Mode, event: &Event, tick: u32) -> Option<String> {
     let what = match *event {
-        Event::Grab { who, from: None } => format!("{} took hold", NAMES[who]),
+        Event::Grab { who, from: None } => format!("{} took hold", mode.name(who)),
         Event::Grab {
             who,
             from: Some(from),
-        } => format!("{} took it off {}", NAMES[who], NAMES[from]),
-        Event::Miss(who) => format!("{} reached for nothing", NAMES[who]),
-        Event::Throw { who, speed } => format!("{} threw it at {speed:.1} m/s", NAMES[who]),
+        } => format!("{} took it off {}", mode.name(who), mode.name(from)),
+        Event::Miss(who) => format!("{} reached for nothing", mode.name(who)),
+        Event::Throw { who, speed } => format!("{} threw it at {speed:.1} m/s", mode.name(who)),
         Event::Knock { hard, .. } if hard < 3.0 => return None,
         Event::Knock { at, hard } => format!("a knock of {hard:.1} m/s at {at}"),
+        Event::Taken(side) => format!("{}'s core was taken", mode.name(side)),
+        Event::Home(side) => format!("{}'s core is home", mode.name(side)),
+        Event::Point { side, by, points } => {
+            format!("{points} to {}, by {}", mode.name(side), mode.name(by))
+        }
         Event::Call(call) => format!("{call:?}"),
     };
     Some(format!("{tick}: {what}"))

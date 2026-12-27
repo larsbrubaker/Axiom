@@ -12,7 +12,8 @@ use crate::console::{places, Shown};
 use crate::hands::{circle, push, touches, Finger};
 use crate::heard::{Heard, Tone};
 use crate::hud::{text, unit, Button, CYAN, HOT, PAPER};
-use crate::run::{ink, Looks, NAMES};
+use crate::mode::Mode;
+use crate::run::{ink, Looks};
 use crate::sim::Command;
 use crate::wire::{Face, Stage, ToGame, ToPad};
 
@@ -31,6 +32,10 @@ pub enum Press {
     Change,
     Go,
     Bots,
+    /// Another game.
+    Play(Mode),
+    /// Over to the other side.
+    Side,
 }
 
 pub struct Controller {
@@ -167,6 +172,10 @@ impl Controller {
             Tone::Steal => Some("Stolen!"),
             Tone::Bonus => Some("Bonus!"),
             Tone::Bell => Some("30 seconds"),
+            Tone::Taken => Some("Core taken!"),
+            Tone::Home => Some("Core's home"),
+            Tone::Point => Some("Point!"),
+            Tone::Lost => Some("They score"),
             _ => None,
         }
     }
@@ -187,6 +196,8 @@ impl Controller {
             }
             Press::Go => ToGame::Go,
             Press::Bots => ToGame::Bots,
+            Press::Play(mode) => ToGame::Play(mode),
+            Press::Side => ToGame::Side,
         };
         if let Some(pad) = &mut self.pad {
             pad.say(&say.bytes());
@@ -216,8 +227,10 @@ impl Controller {
                 })
                 .collect();
         }
-        let one = Vec2::new(92.0, 38.0) * u;
         let edge = 12.0 * u;
+        // Upright, four fit in a row.
+        let fit = (size.x - 5.0 * edge) / 4.0;
+        let one = Vec2::new(fit.min(92.0 * u), 38.0 * u);
         // Below the rail along the top.
         let y = size.y - one.y - edge - size.y * if size.x > size.y { 0.08 } else { 0.05 };
         let right = size.x - edge - one.x;
@@ -247,19 +260,22 @@ impl Controller {
             };
             put(right, 0.0, Press::Go, words.into(), between);
         }
-        if self.is_heard() && self.face.stage == Stage::Lobby && self.face.ship.is_some() {
+        if self.is_heard() && between && self.face.ship.is_some() {
             let several = if self.face.bots == 1 { "" } else { "s" };
-            let words = format!("{} rival{several}", self.face.bots);
+            let (press, words) = match self.face.mode.is_teams() {
+                true => (Press::Side, "Swap side".to_string()),
+                false => (Press::Bots, format!("{} rival{several}", self.face.bots)),
+            };
+            let game = Press::Play(self.face.mode.next());
             // Sideways, the plaque has the middle.
-            match size.x > size.y {
-                true => put(
-                    (size.x - one.x) / 2.0,
-                    size.y * 0.42,
-                    Press::Bots,
-                    words,
-                    false,
-                ),
-                false => put((size.x - one.x) / 2.0, 0.0, Press::Bots, words, false),
+            if size.x > size.y {
+                let (x, y) = ((size.x - one.x) / 2.0, size.y * 0.42);
+                put(x, y, press, words, false);
+                put(x, y + one.y + edge, game, "Next game".into(), false);
+            } else {
+                let x = |i: f32| edge + i * (one.x + (right - edge - 3.0 * one.x) / 3.0);
+                put(x(1.0), 0.0, press, words, false);
+                put(x(2.0), 0.0, game, "Next game".into(), false);
             }
         }
         out
@@ -290,6 +306,7 @@ impl Controller {
     /// What `console` draws.
     pub fn shown(&self) -> Shown {
         Shown {
+            mode: self.face.mode,
             ship: self.face.ship,
             push: self.hand.0,
             looks: self.looks,
@@ -332,19 +349,29 @@ impl Controller {
         let one = size.y / p.high;
         // The plaque: a word, or how it is going.
         let plaque = p.on_screen(p.plaque, size);
-        let tint = self.face.ship.map_or(CYAN, ink);
+        let mode = self.face.mode;
+        let tint = self.face.ship.map_or(CYAN, |s| ink(mode, s));
         let most = 5.0 * one;
-        let score = self.face.score.to_string();
+        let score = match mode.is_teams() {
+            true => format!("{} - {}", self.face.score, self.face.best),
+            false => self.face.score.to_string(),
+        };
         let (big, small) = match (trouble, self.word, self.face.stage, self.face.ship) {
             (Some((what, why)), ..) => (what, why.to_string()),
             (_, Some((word, _)), ..) => (word, String::new()),
-            (.., Stage::Lobby, Some(ship)) => (NAMES[ship], "Push: your engine answers".into()),
+            (.., Stage::Lobby, Some(ship)) => (mode.name(ship), mode.title().into()),
             (.., Stage::Lobby, None) => ("Hello!", "Four fly at a time".into()),
             (.., Stage::Play, _) => {
                 let left = u32::from(self.face.left);
                 let clock = format!("{}:{:02}", left / 60, left % 60);
-                (score.as_str(), format!("{}   {clock}", self.place()))
+                let how = match self.face.alarm {
+                    true => "Core taken",
+                    false if mode.is_teams() => "",
+                    false => self.place(),
+                };
+                (score.as_str(), format!("{how}   {clock}"))
             }
+            (.., Stage::Over, _) if mode.is_teams() => (self.ended(), score.clone()),
             (.., Stage::Over, _) => (self.place(), format!("{score} points")),
         };
         let high = if small.is_empty() { -0.32 } else { -0.08 };
@@ -361,6 +388,14 @@ impl Controller {
         };
         let at = (lens.x, lens.y - r * 0.12);
         text(ctx, does, at, r * 0.36, r * 1.3, PAPER);
+    }
+
+    fn ended(&self) -> &'static str {
+        match self.face.score.cmp(&self.face.best) {
+            std::cmp::Ordering::Greater => "You win!",
+            std::cmp::Ordering::Equal => "A draw",
+            std::cmp::Ordering::Less => "You lose",
+        }
     }
 
     fn place(&self) -> &'static str {

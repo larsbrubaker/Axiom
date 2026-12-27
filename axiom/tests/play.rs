@@ -2,11 +2,12 @@
 //! going back to a tick.
 
 use axiom::arena::Arena;
+use axiom::mode::Mode;
 use axiom::sim::{Command, Event, Sim};
 use glam::Vec2;
 
 fn game(players: usize) -> Sim {
-    Sim::new(&Arena::round_one(), players)
+    Sim::new(&Arena::round_one(), Mode::KeepAway, players)
 }
 
 fn hand(x: f32, y: f32, button: bool) -> Command {
@@ -167,7 +168,7 @@ fn the_same_hands_give_the_same_game_from_any_saved_tick() {
 #[test]
 fn the_ball_hangs_until_somebody_flies() {
     let arena = Arena::round_one();
-    let mut sim = Sim::new(&arena, 2);
+    let mut sim = Sim::new(&arena, Mode::KeepAway, 2);
     for _ in 0..300 {
         sim.step(&[]);
     }
@@ -176,4 +177,38 @@ fn the_ball_hangs_until_somebody_flies() {
         sim.step(&[Command::new(Vec2::Y, false)]);
     }
     assert!(sim.rules().running && sim.thing(0).at.y < arena.ball.y - 1.0);
+}
+
+#[test]
+fn a_core_brought_home_scores_and_is_back_at_its_own_base_at_once() {
+    let arena = Arena::of(Mode::Flag);
+    let mut sim = Sim::new(&arena, Mode::Flag, 4);
+    let players = sim.ships().len();
+    let [blue, red] = [arena.cores[0], arena.cores[1]];
+    let grab = [hand(0.0, 0.0, true)];
+    // Its own core is not for its own beam while it hangs at home.
+    sim.place(0, blue + Vec2::X * 1.9, Vec2::ZERO);
+    assert_eq!(run(&mut sim, 1, &grab)[0], Event::Miss(0));
+    run(&mut sim, 1, &[]);
+    sim.place(0, red - Vec2::X * 1.9, Vec2::ZERO);
+    let events = run(&mut sim, 1, &grab);
+    assert!(events.contains(&Event::Taken(1)), "{events:?}");
+    assert_eq!(sim.holder(1), Some(0));
+    // Carried to a yard short of its base, and flown in.
+    sim.place(0, blue + Vec2::X * 5.0, Vec2::ZERO);
+    sim.place(players + 1, blue + Vec2::X * 3.4, Vec2::ZERO);
+    run(&mut sim, 1, &[]);
+    run(&mut sim, 1, &grab);
+    let events = run(&mut sim, 90, &[hand(-0.6, 0.35, false)]);
+    let point = Event::Point {
+        side: 0,
+        by: 0,
+        points: 1,
+    };
+    assert!(events.contains(&point), "{events:?}");
+    assert_eq!(
+        (sim.holder(1), &sim.rules().scores[..]),
+        (None, &[1, 0][..])
+    );
+    assert!(sim.thing(1).at.distance(red) < 0.1 && sim.rules().lots[1].hung);
 }

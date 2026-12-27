@@ -8,6 +8,7 @@ use gfg_toy::{Glow, Lamp, Lights, Material, Mesh, MeshId, Part, Toy, ToyRenderer
 use glam::{Mat4, Quat, Vec2, Vec3};
 
 use crate::look::{color, flare, hull, shining, CYAN};
+use crate::mode::Mode;
 use crate::parts::ShipParts;
 use crate::run::Looks;
 
@@ -21,6 +22,7 @@ const AFLOAT: f32 = 1.2;
 
 /// What a console shows.
 pub struct Shown {
+    pub mode: Mode,
     /// The player's ship, once they have one.
     pub ship: Option<usize>,
     pub push: Vec2,
@@ -202,7 +204,7 @@ impl Console {
     /// The console on a phone `aspect` wide per unit high, and its light.
     pub fn toy(&self, shown: &Shown, aspect: f32) -> (Toy, Lights) {
         let p = places(aspect, shown.asking);
-        let tint = shown.ship.map_or(srgb(CYAN), color);
+        let tint = shown.ship.map_or(srgb(CYAN), |s| color(shown.mode, s));
         let beat = 0.5 + 0.5 * (shown.seconds * 9.0).sin();
         let put = |mesh, at: Vec3| Part::new(mesh, Mat4::from_translation(at));
         let mut parts = vec![put(self.panel, Vec3::ZERO)];

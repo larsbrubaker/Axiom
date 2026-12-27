@@ -6,7 +6,9 @@ use agg_gui::Color;
 use gfg_drive::Steer;
 use glam::Vec2;
 
+use crate::crew::Pilot;
 use crate::hud::{plate, text, unit, Button, CYAN, INK, PAPER, SHADE};
+use crate::mode::Mode;
 use crate::party::Party;
 use crate::run::{Action, Session};
 
@@ -38,6 +40,11 @@ pub struct Room<'a> {
     pub party: Option<&'a Party>,
 }
 
+/// How big this screen's words are: a wide one has less height for them.
+fn scale(size: Vec2) -> f32 {
+    unit(size) * if size.x > size.y { 0.84 } else { 1.0 }
+}
+
 /// Where the words go: their middle, how wide they may be, and the code's square if there is one.
 struct Places {
     cx: f32,
@@ -47,7 +54,7 @@ struct Places {
 }
 
 fn places(size: Vec2, room: Room) -> Places {
-    let u = unit(size);
+    let u = scale(size);
     let whole = Places {
         cx: size.x / 2.0,
         wide: size.x * 0.92,
@@ -83,7 +90,7 @@ pub fn buttons(session: &Session, size: Vec2, room: Room) -> Vec<Button<Action>>
     if session.given.is_some() {
         return Vec::new();
     }
-    let u = unit(size);
+    let u = scale(size);
     let setup = session.setup;
     let several = if setup.bots == 1 { "" } else { "s" };
     let rivals = (
@@ -91,21 +98,45 @@ pub fn buttons(session: &Session, size: Vec2, room: Room) -> Vec<Button<Action>>
         format!("{} rival{several}", setup.bots),
         false,
     );
+    // Two sides are always full: there it is which to be on. The last person here changes.
+    let last = Pilot::Here(setup.people.max(1) - 1);
+    let pilots = session.crew.pilots.iter();
+    let change = match pilots.clone().position(|p| *p == last) {
+        _ if !session.mode.is_teams() => Some(rivals),
+        Some(ship) => {
+            let words = match setup.people {
+                1 => format!("{} side", session.mode.name(session.mode.side(ship))),
+                _ => {
+                    let first = pilots.clone().position(|p| *p == Pilot::Here(0));
+                    let with = first.is_some_and(|f| f % 2 == ship % 2);
+                    if with { "Together" } else { "Against" }.into()
+                }
+            };
+            Some((Action::Side(ship), words, false))
+        }
+        None => None,
+    };
+    let modes: Vec<_> = Mode::ALL
+        .iter()
+        .map(|m| (Action::Play(*m), m.short().to_string(), *m == session.mode))
+        .collect();
     let steers = STEERS.map(|(steer, name, _)| {
         let on = session.hands.picked && session.hands.steer() == steer;
         (Action::Steer(steer), name.to_string(), on)
     });
     // From the lowest row up.
-    let rows: Vec<Vec<(Action, String, bool)>> = if session.waiting {
-        vec![vec![(Action::Again, "Start".into(), true), rivals]]
-    } else if room.touch && size.x > size.y {
-        vec![[vec![rivals], steers.to_vec()].concat()]
+    let first: Vec<(Action, String, bool)> = if session.waiting {
+        vec![(Action::Again, "Start".into(), true)]
     } else if room.touch {
-        vec![steers.to_vec(), vec![rivals]]
+        steers.to_vec()
     } else {
-        let people = (Action::People, format!("{} here", setup.people), false);
-        vec![vec![people, rivals]]
+        vec![(Action::People, format!("{} here", setup.people), false)]
     };
+    let mut rows = match room.touch && !session.waiting && size.x < size.y {
+        true => vec![first, change.into_iter().collect()],
+        false => vec![first.into_iter().chain(change).collect::<Vec<_>>()],
+    };
+    rows.push(modes);
     let p = places(size, room);
     let gap = 12.0 * u;
     let mut out = Vec::new();
@@ -128,16 +159,16 @@ pub fn buttons(session: &Session, size: Vec2, room: Room) -> Vec<Button<Action>>
 }
 
 pub fn draw(ctx: &mut dyn DrawCtx, session: &Session, size: Vec2, room: Room) {
-    let u = unit(size);
+    let u = scale(size);
     let p = places(size, room);
     let above = (buttons(session, size, room).iter())
         .map(|b| b.at.y + b.size.y)
         .fold(p.foot, f32::max);
     let y = above + 18.0 * u;
-    let how = "Hold the ball. In the hoops it pays ten times over.";
-    text(ctx, how, (p.cx, y), 16.0 * u, p.wide, PAPER);
+    text(ctx, session.mode.how(), (p.cx, y), 16.0 * u, p.wide, PAPER);
     let title = y + 26.0 * u;
-    text(ctx, "Keep Away", (p.cx, title), 46.0 * u, p.wide, CYAN);
+    let name = session.mode.title();
+    text(ctx, name, (p.cx, title), 46.0 * u, p.wide, CYAN);
     let phones = session.crew.phones.len();
     let hint = match (session.waiting, room.touch, session.setup.people) {
         (true, ..) if phones == 1 => "1 phone in. Its engine is lit: press Start.".to_string(),
@@ -152,7 +183,15 @@ pub fn draw(ctx: &mut dyn DrawCtx, session: &Session, size: Vec2, room: Room) {
             .find(|s| s.0 == session.hands.steer())
             .map_or(String::new(), |s| s.2.into()),
         (.., 1) => "WASD flies. Space grabs; hold it to wind up, let go to throw.".into(),
-        _ => "Blue: WASD and Space.   Red: arrows and Enter.".into(),
+        _ => {
+            let name = |i: usize| {
+                let mut pilots = session.crew.pilots.iter();
+                let ship = pilots.position(|p| *p == Pilot::Here(i));
+                session.mode.name(ship.unwrap_or(i))
+            };
+            let (one, two) = (name(0), name(1));
+            format!("{one}: WASD and Space.   {two}: arrows and Enter.")
+        }
     };
     text(ctx, &hint, (p.cx, p.foot), 14.0 * u, p.wide, PAPER);
     if let (Some(square), Some(party)) = (p.code, room.party) {

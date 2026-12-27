@@ -80,6 +80,14 @@ impl Voice {
                 chime(&[392.0, 392.0, 784.0], 0.13, 0.3, 0.2);
                 s.puff(0.26, (300.0, 2600.0), 0.6, 0.3);
             }
+            Tone::Taken => {
+                for at in [0.0, 0.22] {
+                    s.note(Wave::Saw, at, (330.0, 220.0), 0.2, 0.12);
+                }
+            }
+            Tone::Home => chime(&[523.0, 784.0], 0.1, 0.5, 0.15),
+            Tone::Point => chime(&[523.0, 659.0, 784.0, 1047.0], 0.09, 0.8, 0.22),
+            Tone::Lost => chime(&[523.0, 440.0, 349.0], 0.13, 0.5, 0.15),
             Tone::Bell => chime(&[988.0, 988.0], 0.22, 0.9, 0.2),
             Tone::Beep => s.note(Wave::Triangle, 0.0, (880.0, 880.0), 0.1, 0.22),
             Tone::Over => chime(&[784.0, 659.0, 523.0, 1047.0], 0.15, 0.7, 0.2),
@@ -93,8 +101,8 @@ pub fn felt(tones: &[Tone]) {
         Tone::Knock(hard) => 8.0 + 40.0 * hard,
         Tone::Throw(fast) => 15.0 + 25.0 * fast,
         Tone::Grab => 30.0,
-        Tone::Steal => 120.0,
-        Tone::Bonus | Tone::Go | Tone::Bell => 60.0,
+        Tone::Steal | Tone::Taken | Tone::Point => 120.0,
+        Tone::Bonus | Tone::Go | Tone::Bell | Tone::Home | Tone::Lost => 60.0,
         Tone::Miss | Tone::Beep => 0.0,
         Tone::Over => 250.0,
     };

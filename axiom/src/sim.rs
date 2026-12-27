@@ -19,10 +19,11 @@ use box2d_rust::world::{world_step, World};
 use box2d_rust::BodyId;
 use glam::Vec2;
 
-use crate::arena::{inside, Arena, Outline};
+use crate::arena::{Arena, Outline};
 use crate::flight::{self, fly, DT};
-use crate::grapple::{best, swirl, Aimed, Kind, Moving, Pair, KEEP_AWAY_BALL, SAMPLES};
-use crate::keepaway::{Call, KeepAway};
+use crate::grapple::{best, swirl, Aimed, Kind, Moving, Pair, CORE, KEEP_AWAY_BALL, SAMPLES};
+use crate::mode::Mode;
+use crate::rules::{Call, Rules, Seen};
 
 /// The physics' own steps in a tick.
 const SUBSTEPS: i32 = 4;
@@ -32,8 +33,12 @@ const FRICTION: f32 = 10.0;
 const WIND_AFTER: u32 = 8;
 /// A ship this far from where it began has left its pad: more than it sinks settling into it.
 const LEFT: f32 = 0.9;
+/// Something hung up and nudged no further than this is left to drift back.
+const STRAYED: f32 = 0.9;
 /// A parked ship moving sideways faster than this has been hit.
 const NUDGE: f32 = 0.25;
+/// How quickly something hung up is drawn back to its hook when it is nudged, a second.
+const HOOK: f32 = 6.0;
 /// A change of speed that is worth hearing.
 const KNOCK: f32 = 0.8;
 
@@ -80,6 +85,16 @@ pub enum Event {
         at: Vec2,
         hard: f32,
     },
+    /// A side's core was taken from its base.
+    Taken(usize),
+    /// A side's core is back in its base.
+    Home(usize),
+    /// A side scored, by a ship's doing.
+    Point {
+        side: usize,
+        by: usize,
+        points: u32,
+    },
     Call(Call),
 }
 
@@ -122,7 +137,7 @@ pub struct Ship {
 struct Now {
     tick: u32,
     ships: Vec<Ship>,
-    rules: KeepAway,
+    rules: Rules,
 }
 
 /// A tick to go back to.
@@ -139,8 +154,6 @@ pub struct Sim {
     kinds: Vec<Kind>,
     now: Now,
     starts: Vec<Vec2>,
-    /// Where the ball hangs until somebody flies.
-    hook: Vec2,
     zone: Outline,
     pub events: Vec<Event>,
 }
@@ -158,7 +171,7 @@ fn surface(bounce: f32) -> SurfaceMaterial {
 }
 
 /// A round thing that moves.
-fn round(world: &mut World, at: Vec2, r: f32, bounce: f32) -> BodyId {
+fn round(world: &mut World, at: Vec2, (r, mass, bounce): (f32, f32, f32)) -> BodyId {
     let mut def = default_body_def();
     def.type_ = BodyType::Dynamic;
     def.position = vec(at);
@@ -167,6 +180,7 @@ fn round(world: &mut World, at: Vec2, r: f32, bounce: f32) -> BodyId {
     let body = create_body(world, &def);
     let mut shape = default_shape_def();
     shape.material = surface(bounce);
+    shape.density = mass / (std::f32::consts::PI * r * r);
     let circle = Circle {
         center: vec(Vec2::ZERO),
         radius: r,
@@ -176,9 +190,9 @@ fn round(world: &mut World, at: Vec2, r: f32, bounce: f32) -> BodyId {
 }
 
 impl Sim {
-    /// Keep Away in `arena` for `players`, everyone on their pads. No more of them than it has
+    /// A game in `arena` for `players`, everyone on their pads. No more of them than it has
     /// places to start.
-    pub fn new(arena: &Arena, players: usize) -> Sim {
+    pub fn new(arena: &Arena, mode: Mode, players: usize) -> Sim {
         let players = players.clamp(1, arena.starts.len());
         let mut def = default_world_def();
         // Gravity is given out with the other pulls: a beam can hold it off.
@@ -197,15 +211,20 @@ impl Sim {
         let starts: Vec<Vec2> = arena.starts[..players].to_vec();
         let mut bodies: Vec<BodyId> = starts
             .iter()
-            .map(|at| round(&mut world, *at, flight::RADIUS, flight::BOUNCE))
+            .map(|at| {
+                let ship = (flight::RADIUS, flight::MASS, flight::BOUNCE);
+                round(&mut world, *at, ship)
+            })
             .collect();
-        let kinds = vec![KEEP_AWAY_BALL];
-        bodies.push(round(
-            &mut world,
-            arena.ball,
-            kinds[0].radius,
-            kinds[0].bounce,
-        ));
+        let lots = arena.lots(mode);
+        let kind = match mode {
+            Mode::KeepAway => KEEP_AWAY_BALL,
+            Mode::Flag => CORE,
+        };
+        for lot in &lots {
+            let thing = (kind.radius, kind.mass, kind.bounce);
+            bodies.push(round(&mut world, lot.home, thing));
+        }
         let ship = Ship {
             push: Vec2::ZERO,
             hold: None,
@@ -218,14 +237,13 @@ impl Sim {
         Sim {
             world,
             bodies,
-            kinds,
+            kinds: vec![kind; lots.len()],
             now: Now {
                 tick: 0,
                 ships: vec![ship; players],
-                rules: KeepAway::new(players),
+                rules: Rules::new(mode, players, lots),
             },
             starts,
-            hook: arena.ball,
             zone: arena.zone.clone(),
             events: Vec::new(),
         }
@@ -235,7 +253,7 @@ impl Sim {
         self.now.tick
     }
 
-    pub fn rules(&self) -> &KeepAway {
+    pub fn rules(&self) -> &Rules {
         &self.now.rules
     }
 
@@ -260,6 +278,14 @@ impl Sim {
 
     pub fn thing(&self, i: usize) -> Moving {
         self.body(self.now.ships.len() + i)
+    }
+
+    pub fn kind(&self, thing: usize) -> &Kind {
+        &self.kinds[thing]
+    }
+
+    pub fn things(&self) -> usize {
+        self.kinds.len()
     }
 
     /// How a thing is turned: its own x axis.
@@ -290,9 +316,12 @@ impl Sim {
         for who in 0..self.now.ships.len() {
             self.fly(who, &before, &mut change);
         }
-        let ball = self.now.ships.len();
-        if !self.now.rules.running && before[ball].at == self.hook && self.holder(0).is_none() {
-            change[ball] = -before[ball].v;
+        let ships = self.now.ships.len();
+        for (i, lot) in self.now.rules.lots.iter().enumerate() {
+            if lot.hung && self.holder(i).is_none() {
+                let thing = before[ships + i];
+                change[ships + i] = (lot.home - thing.at) * HOOK - thing.v;
+            }
         }
         for (i, body) in self.bodies.iter().enumerate() {
             let turning = body_get_angular_velocity(&self.world, *body) * flight::SPIN_KEPT;
@@ -315,9 +344,26 @@ impl Sim {
         if !self.now.rules.running && self.starts.iter().enumerate().any(left) {
             self.now.rules.running = true;
         }
-        let (holder, ball) = (self.holder(0), self.thing(0).at);
-        let call = self.now.rules.step(holder, inside(&self.zone, ball));
-        self.events.extend(call.map(Event::Call));
+        let things: Vec<Moving> = (0..self.things()).map(|i| self.thing(i)).collect();
+        let holders: Vec<Option<usize>> = (0..self.things()).map(|i| self.holder(i)).collect();
+        let ships: Vec<Moving> = (0..self.now.ships.len()).map(|i| self.ship(i)).collect();
+        let seen = Seen {
+            ships: &ships,
+            things: &things,
+            holders: &holders,
+        };
+        (self.now.rules).step(&seen, &self.zone, &mut self.events);
+        // What the rules sent home goes there at once, off any beam.
+        for (i, thing) in things.iter().enumerate() {
+            let lot = self.now.rules.lots[i];
+            if !lot.hung || (holders[i].is_none() && thing.at.distance(lot.home) < STRAYED) {
+                continue;
+            }
+            if let Some(who) = holders[i] {
+                self.now.ships[who].hold = None;
+            }
+            self.place(self.now.ships.len() + i, lot.home, Vec2::ZERO);
+        }
     }
 
     /// The button: takes hold, winds, lets go.
@@ -332,7 +378,15 @@ impl Sim {
         let (down, up) = (command.button && !was, was && !command.button);
         let Some(mut hold) = ship.hold else {
             if down {
-                let things = before[players..].iter().map(|m| m.at);
+                let things = before[players..].iter().enumerate().map(|(i, m)| {
+                    let may = self.now.rules.may_take(who, i, self.holder(i));
+                    if may {
+                        m.at
+                    } else {
+                        // Out of reach.
+                        Vec2::INFINITY
+                    }
+                });
                 match best(before[who].at, push, things) {
                     Some(thing) => self.take(who, thing, before),
                     None => self.events.push(Event::Miss(who)),
@@ -453,6 +507,7 @@ impl Sim {
         eat(self.now.tick);
         eat(self.now.rules.left);
         self.now.rules.scores.iter().for_each(|s| eat(*s));
+        (self.now.rules.lots.iter()).for_each(|l| eat(l.idle << 1 | u32::from(l.hung)));
         for i in 0..self.bodies.len() {
             let m = self.body(i);
             for n in [m.at.x, m.at.y, m.v.x, m.v.y] {

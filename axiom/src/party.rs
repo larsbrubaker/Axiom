@@ -65,7 +65,7 @@ impl Party {
 
     /// Takes in what the phones said. `now` is any clock's seconds.
     pub fn listen(&mut self, session: &mut Session, now: f64) {
-        let (mut go, mut bots) = (false, false);
+        let (mut go, mut set_up) = (false, None);
         for news in self.host.poll(now) {
             match news {
                 Heard::Here(i) | Heard::Away(i) => {
@@ -85,7 +85,11 @@ impl Party {
                         Some(ToGame::Go) => {
                             go |= session.stage() != Stage::Play || session.crew.is_alone(i)
                         }
-                        Some(ToGame::Bots) => bots |= session.stage() == Stage::Lobby,
+                        Some(ToGame::Bots) => set_up = Some(Action::Bots),
+                        Some(ToGame::Play(mode)) => set_up = Some(Action::Play(mode)),
+                        Some(ToGame::Side) => {
+                            set_up = session.crew.ship(i).map(Action::Side).or(set_up)
+                        }
                         None => {}
                     }
                 }
@@ -103,8 +107,8 @@ impl Party {
             };
         }
         session.gather(&here);
-        if bots {
-            session.act(Action::Bots);
+        if let Some(action) = set_up.filter(|_| session.stage() != Stage::Play) {
+            session.act(action);
         }
         if go && !session.crew.phones.is_empty() {
             session.act(Action::Again);
@@ -140,12 +144,7 @@ impl Party {
             };
             let mut felt: Vec<Tone> = Vec::new();
             felt.extend(was.filter(|f| f.round != face.round).map(|_| Tone::Go));
-            felt.extend(
-                events
-                    .iter()
-                    .filter(|e| concerns(session, ship, e))
-                    .filter_map(tone),
-            );
+            felt.extend(events.iter().filter_map(|e| felt_by(session, ship, e)));
             if face.bonus && was.is_some_and(|f| !f.bonus) {
                 felt.push(Tone::Bonus);
             }
@@ -156,14 +155,19 @@ impl Party {
     }
 }
 
-/// Whether something happened to this ship, or to everyone.
-fn concerns(session: &Session, ship: usize, event: &Event) -> bool {
-    match *event {
+/// What something that happened is to this ship's player: it was theirs, their side's, or
+/// everyone's.
+fn felt_by(session: &Session, ship: usize, event: &Event) -> Option<Tone> {
+    let ours = session.mode.side(ship);
+    let theirs = match *event {
         Event::Grab { who, from } => who == ship || from == Some(ship),
         Event::Miss(who) | Event::Throw { who, .. } => who == ship,
         Event::Knock { at, .. } => at.distance(session.sim.ship(ship).at) < 0.05,
-        Event::Call(_) => true,
-    }
+        Event::Taken(side) | Event::Home(side) => side == ours,
+        Event::Point { side, .. } if side != ours => return Some(Tone::Lost),
+        Event::Point { .. } | Event::Call(_) => true,
+    };
+    tone(event).filter(|_| theirs)
 }
 
 fn face(session: &Session, phone: usize) -> Face {
@@ -173,7 +177,7 @@ fn face(session: &Session, phone: usize) -> Face {
         free: session.crew.is_alone(phone),
         round: session.round,
         bots: session.setup.bots as u8,
-        ships: rules.scores.len() as u8,
+        mode: session.mode,
         left: rules.left.div_ceil(HZ) as u8,
         ..Face::default()
     };
@@ -181,12 +185,16 @@ fn face(session: &Session, phone: usize) -> Face {
         return common;
     };
     let hold = session.sim.ships()[ship].hold;
-    let score = rules.scores[ship];
+    let side = session.mode.side(ship);
+    let score = rules.scores[side];
+    let others = (0..rules.scores.len()).filter(|i| *i != side);
     Face {
         ship: Some(ship),
         holds: hold.is_some(),
         winds: hold.is_some_and(|h| h.winding != 0.0),
         bonus: rules.bonus && rules.owner == Some(ship),
+        alarm: rules.lots.iter().any(|l| l.side == Some(side) && !l.hung),
+        best: others.map(|i| rules.scores[i]).max().unwrap_or(0),
         ahead: rules.scores.iter().filter(|s| **s > score).count() as u8,
         score,
         ..common
