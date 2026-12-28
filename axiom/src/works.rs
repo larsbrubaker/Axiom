@@ -381,7 +381,7 @@ fn courses(gate: &Fixture) -> impl Iterator<Item = Vec2> + '_ {
 /// How battered a gate is, 0 to 1, if it still stands.
 fn battered(session: &Session, gate: usize) -> Option<f32> {
     let left = *session.sim.rules().gates.get(gate)?;
-    (left > 0).then(|| 1.0 - left as f32 / GATE as f32)
+    (left > 0).then_some(1.0 - left as f32 / GATE as f32)
 }
 
 pub fn draw(session: &Session, set: &Parts, parts: &mut Vec<Part>) {

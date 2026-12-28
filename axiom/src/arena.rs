@@ -173,7 +173,11 @@ impl Arena {
                     return Err(wrong("an outline is three or more points"));
                 }
                 Ok(anticlockwise(
-                    n.chunks_exact(2).map(|p| Vec2::new(p[0], p[1])).collect(),
+                    n.as_chunks()
+                        .0
+                        .iter()
+                        .map(|&[x, y]| Vec2::new(x, y))
+                        .collect(),
                 ))
             };
             let point = || match n[..] {
