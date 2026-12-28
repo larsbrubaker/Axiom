@@ -10,7 +10,7 @@ use glam::Vec2;
 
 use crate::brief::metal;
 use crate::crew::Pilot;
-use crate::hud::{plate, text, unit, Button, CYAN, INK, PAPER, SHADE};
+use crate::hud::{plate, text, unit, Button, CYAN, HOT, INK, PAPER, SHADE};
 use crate::mission::{Mission, MISSIONS};
 use crate::mode::Mode;
 use crate::run::{Action, Session};
@@ -316,23 +316,26 @@ fn missions(
     MISSIONS.iter().enumerate().map(button).collect()
 }
 
-/// How to steer, across the middle: for a friend whose game began before they said.
-pub fn steer_row(size: Vec2, u: f32) -> Vec<Button<Action>> {
+/// How to steer, across the middle: for a friend whose game began before they said, or, without
+/// tilt, for someone who can't have it.
+pub fn steer_row(size: Vec2, u: f32, tilt: bool) -> Vec<Button<Action>> {
+    let ways = STEERS.iter().filter(|s| tilt || s.0 != Steer::Tilt);
     let gap = 12.0 * u;
     let one = Vec2::new(
         (132.0 * u).min((size.x * 0.92 + gap) / 3.0 - gap),
         (44.0 * u).max(40.0),
     );
-    let left = (size.x - 3.0 * one.x - 2.0 * gap) / 2.0;
-    let button = |(i, (steer, name, _)): (usize, (Steer, &str, &str))| Button {
+    let n = ways.clone().count() as f32;
+    let left = (size.x - n * (one.x + gap) + gap) / 2.0;
+    let button = |(i, (steer, name, _)): (usize, &(Steer, &str, &str))| Button {
         at: Vec2::new(left + i as f32 * (one.x + gap), size.y * 0.5 - 60.0 * u),
         size: one,
-        action: Action::Steer(steer),
-        words: name.into(),
+        action: Action::Steer(*steer),
+        words: name.to_string(),
         lit: false,
         edge: None,
     };
-    STEERS.into_iter().enumerate().map(button).collect()
+    ways.enumerate().map(button).collect()
 }
 
 /// What to say to someone who waits in the docks with friends.
@@ -358,6 +361,13 @@ pub fn draw(ctx: &mut dyn DrawCtx, session: &Session, size: Vec2, room: Room) {
     text(ctx, name, (p.cx, title), r.name, p.wide, CYAN);
     let phones = session.crew.phones.len();
     let hint = match (session.waiting, room.touch, session.setup.people) {
+        // With friends one button leads to the next way, and says the one that is on.
+        (_, true, _) if session.is_without_tilt() && session.net.online.is_some() => {
+            "Motion is turned off. Press Tilt to steer another way.".into()
+        }
+        (_, true, _) if session.is_without_tilt() => {
+            "Motion is turned off. Pick Swipe or Stick.".into()
+        }
         (_, true, _) if session.net.online.is_some() && !session.hands.picked => {
             "Pick how you steer.".into()
         }
@@ -384,7 +394,9 @@ pub fn draw(ctx: &mut dyn DrawCtx, session: &Session, size: Vec2, room: Room) {
             format!("{one}: WASD and Space.   {two}: arrows and Enter.")
         }
     };
-    text(ctx, &hint, (p.cx, p.foot), 14.0 * u, p.wide, PAPER);
+    let refused = room.touch && session.is_without_tilt();
+    let color = if refused { HOT } else { PAPER };
+    text(ctx, &hint, (p.cx, p.foot), 14.0 * u, p.wide, color);
     if let (Some(square), Some(door)) = (p.code, room.door) {
         code(ctx, square, door, u);
     }
@@ -534,5 +546,45 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn whoever_is_refused_tilt_has_a_button_to_another_way() {
+        let room = Room {
+            touch: true,
+            door: None,
+        };
+        let refuse = |s: &mut Session| {
+            s.act(Action::Steer(Steer::Tilt));
+            s.hands.refused = true;
+        };
+        let leads_on = |s: &Session| {
+            let ways = [Steer::Swipe, Steer::Stick].map(Action::Steer);
+            SHAPES.iter().all(|size| {
+                let all = crate::hud::buttons(s, Vec2::from(*size), room);
+                all.iter().any(|b| ways.contains(&b.action))
+            })
+        };
+        let mut alone = Session::default();
+        refuse(&mut alone);
+        assert!(alone.is_without_tilt() && leads_on(&alone), "in the docks");
+
+        let mut friends = Session::default();
+        friends.net.become_host(0);
+        gfg_net::Game::lobby(&mut friends, &[0, 1]);
+        refuse(&mut friends);
+        assert!(
+            friends.is_without_tilt() && leads_on(&friends),
+            "with friends"
+        );
+
+        friends.act(Action::Again);
+        refuse(&mut friends);
+        assert_eq!(friends.stage(), Stage::Play);
+        assert!(leads_on(&friends), "flying");
+
+        // Phones fly now: this screen has nothing to ask.
+        alone.gather(&[0]);
+        assert!(!alone.is_without_tilt());
     }
 }

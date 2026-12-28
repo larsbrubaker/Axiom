@@ -75,7 +75,11 @@ pub fn buttons(session: &Session, size: Vec2, room: Room) -> Vec<Button<Action>>
         Stage::Lobby => board::buttons(session, size, room),
         // The others did not wait for them to say.
         Stage::Play if online && room.touch && !session.hands.picked && !session.net.watching => {
-            board::steer_row(size, unit(size))
+            board::steer_row(size, unit(size), true)
+        }
+        // They would drift until it is over.
+        Stage::Play if room.touch && session.is_without_tilt() && !session.net.watching => {
+            board::steer_row(size, unit(size), false)
         }
         Stage::Play => Vec::new(),
         Stage::Over => {
@@ -175,7 +179,10 @@ pub fn draw(ctx: &mut dyn DrawCtx, session: &Session, size: Vec2, room: Room) {
         }
         pointers(ctx, session, size, u);
         let late = "You came in the middle: you fly in the next game";
-        let pick = "Pick how you steer";
+        let pick = match session.is_without_tilt() {
+            true => "Motion is turned off. Pick Swipe or Stick",
+            false => "Pick how you steer",
+        };
         let ask = !buttons(session, size, room).is_empty();
         let words = session.net.watching.then_some(late);
         if let Some(words) = words.or(ask.then_some(pick)) {
@@ -227,7 +234,13 @@ pub fn draw(ctx: &mut dyn DrawCtx, session: &Session, size: Vec2, room: Room) {
             PAPER,
         );
     } else if rules.ready > 0 {
-        text(ctx, "Ready...", (cx, size.y * 0.5), 40.0 * u, size.x, PAPER);
+        // Above what a friend who has yet to pick how to steer is asked.
+        let up = if buttons(session, size, room).is_empty() {
+            0.5
+        } else {
+            0.62
+        };
+        text(ctx, "Ready...", (cx, size.y * up), 40.0 * u, size.x, PAPER);
     } else if rules.is_paying() {
         let color = rules.owner.map_or(CYAN, |w| ink(mode, w));
         text(ctx, "Bonus!", (cx, top - 30.0 * u), 22.0 * u, size.x, color);

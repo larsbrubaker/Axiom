@@ -46,6 +46,8 @@ pub struct Controller {
     pad: Option<Pad>,
     steering: Steering,
     picked: bool,
+    /// Whether the player, or a setting of theirs, refused this page the motion sensor.
+    pub refused: bool,
     /// Whether it is showing every mission to pick from.
     missions: bool,
     face: Face,
@@ -82,6 +84,7 @@ impl Controller {
             pad,
             steering: Steering::new(Steer::Tilt),
             picked: false,
+            refused: false,
             missions: false,
             face: Face::default(),
             hand: (Vec2::ZERO, false),
@@ -97,6 +100,11 @@ impl Controller {
 
     pub fn wants_tilt(&self) -> bool {
         self.picked && self.steering.steer() == Steer::Tilt
+    }
+
+    /// Whether tilt was picked and can't be had: no tap brings it.
+    fn is_refused(&self) -> bool {
+        self.refused && self.steering.steer() == Steer::Tilt
     }
 
     fn is_heard(&self) -> bool {
@@ -127,6 +135,10 @@ impl Controller {
                 }
                 None => {}
             }
+        }
+        if self.is_refused() {
+            // Waiting for it would wait for ever: they pick again.
+            self.picked = false;
         }
         let button = places(size.x / size.y.max(1.0), false).button(size);
         self.hand = match (self.picked, self.held) {
@@ -204,6 +216,8 @@ impl Controller {
             Press::Steer(steer) => {
                 self.steering = Steering::new(steer);
                 self.picked = true;
+                // Asked anew, tilt has its answer still to come.
+                self.refused = false;
                 if steer == Steer::Tilt && !agg_gui::tilt::is_enabled() {
                     agg_gui::tilt::request_enable();
                 }
@@ -460,14 +474,19 @@ impl Controller {
             let y = all[0].at.y;
             let cx = all[1].at.x + all[1].size.x / 2.0;
             let wide = all[2].at.x + all[2].size.x - all[0].at.x;
+            let refused = self.is_refused();
             let (what, color) = match trouble {
                 Some((what, _)) => (what, HOT),
+                None if refused => ("Motion is turned off", HOT),
                 None => ("How do you steer?", PAPER),
             };
             text(ctx, what, (cx, y + 90.0 * u), 24.0 * u, wide, color);
             text(
                 ctx,
-                "Change it whenever you like.",
+                match refused {
+                    true => "Pick Swipe or Stick instead.",
+                    false => "Change it whenever you like.",
+                },
                 (cx, y - 24.0 * u),
                 13.0 * u,
                 wide,
@@ -589,6 +608,21 @@ mod tests {
             phone.foreign = true;
             assert!(!phone.is_choosing() && phone.trouble().is_some());
         }
+    }
+
+    #[test]
+    fn a_phone_refused_the_sensor_is_asked_again_how_it_steers() {
+        let size = Vec2::new(844.0, 390.0);
+        let mut phone = Controller::told(Face::default(), Some(Steer::Tilt));
+        phone.advance(0.02, 0.0, &[], None, size);
+        assert!(phone.picked, "it may still come");
+        phone.refused = true;
+        phone.advance(0.02, 0.0, &[], None, size);
+        assert!(!phone.picked);
+        phone.press(Press::Steer(Steer::Swipe));
+        phone.refused = true;
+        phone.advance(0.02, 0.0, &[], None, size);
+        assert!(phone.picked, "a swipe needs no sensor");
     }
 
     fn pick(stage: Stage, steer: Steer) {

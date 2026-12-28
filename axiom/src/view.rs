@@ -181,7 +181,10 @@ impl State {
         }
         self.spent.retain(|id| fingers.iter().any(|f| f.id == *id));
         fingers.retain(|f| !self.spent.contains(&f.id));
+        let refused = agg_gui::tilt::is_refused();
+        self.session.hands.refused = refused;
         if let Some(controller) = &mut self.controller {
+            controller.refused = refused;
             let tilt = agg_gui::tilt::reading();
             return controller.advance(dt, self.now, &fingers, tilt, self.size);
         }

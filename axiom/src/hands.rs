@@ -25,6 +25,8 @@ pub struct Hands {
     steering: Steering,
     /// Whether they have said how they steer. A mouse is a stick until then; fingers wait.
     pub picked: bool,
+    /// Whether the player, or a setting of theirs, refused this page the motion sensor.
+    pub refused: bool,
     touch: (Vec2, bool),
 }
 
@@ -36,6 +38,7 @@ impl Default for Hands {
             held: Vec::new(),
             steering: Steering::new(Steer::Stick),
             picked: false,
+            refused: false,
             touch: (Vec2::ZERO, false),
         }
     }
@@ -120,6 +123,8 @@ impl Hands {
     pub fn use_steer(&mut self, steer: Steer) {
         self.steering = Steering::new(steer);
         self.picked = true;
+        // Asked anew, tilt has its answer still to come.
+        self.refused = false;
         if steer == Steer::Tilt && !agg_gui::tilt::is_enabled() {
             agg_gui::tilt::request_enable();
         }
@@ -132,6 +137,11 @@ impl Hands {
     /// Whether tilt was picked and the phone says nothing.
     pub fn tilt_silent(&self) -> bool {
         self.picked && self.steering.tilt_silent()
+    }
+
+    /// Whether tilt was picked and can't be had: no tap brings it.
+    pub fn tilt_refused(&self) -> bool {
+        self.picked && self.refused && self.steer() == Steer::Tilt
     }
 
     /// How the phone leans from what counts as level, while tilt steers.

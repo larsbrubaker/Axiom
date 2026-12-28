@@ -269,6 +269,13 @@ impl Session {
         pilots.any(|p| matches!(p, Pilot::Phone(_)))
     }
 
+    /// Whether someone flies from this screen by tilt and can't have it. Where phones do the flying,
+    /// nobody does.
+    pub fn is_without_tilt(&self) -> bool {
+        let phones = self.waiting || self.is_party();
+        self.hands.tilt_refused() && (self.net.online.is_some() || !phones)
+    }
+
     /// The phones that are here now.
     pub fn gather(&mut self, here: &[usize]) {
         let stage = self.stage();
