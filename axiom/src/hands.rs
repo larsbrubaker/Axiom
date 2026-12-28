@@ -5,7 +5,7 @@
 
 use agg_gui::event::Key;
 use agg_gui::gamepad::{self, buttons};
-use gfg_drive::{Circle, Direction, HeldDirections, MoveIntent, Steer, Steering, StickPose};
+use gfg_drive::{Circle, Direction, HeldDirections, Lean, MoveIntent, Steer, Steering, StickPose};
 use glam::Vec2;
 
 use crate::sim::Command;
@@ -132,6 +132,11 @@ impl Hands {
     /// Whether tilt was picked and the phone says nothing.
     pub fn tilt_silent(&self) -> bool {
         self.picked && self.steering.tilt_silent()
+    }
+
+    /// How the phone leans from what counts as level, while tilt steers.
+    pub fn lean(&self) -> Option<Lean> {
+        self.steering.lean().filter(|_| self.picked)
     }
 
     /// A new game: nothing is held, and a phone is level as it is held now.

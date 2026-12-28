@@ -19,6 +19,8 @@ const SHIP: f32 = 2.0;
 const TRAVEL: f32 = 1.05;
 /// How far above the porthole's floor the ship is.
 const AFLOAT: f32 = 1.2;
+/// The ring it hangs in while the phone is level.
+const LEVEL: f32 = 1.5;
 
 /// What a console shows.
 pub struct Shown {
@@ -26,6 +28,8 @@ pub struct Shown {
     /// The player's ship, once they have one.
     pub ship: Option<usize>,
     pub push: Vec2,
+    /// Steered by leaning: how level the phone is, 0 to 1, which a ring of light round the ship shows.
+    pub level: Option<f32>,
     pub looks: Looks,
     pub pressed: bool,
     /// Whether their beam has the ball, and whether the ball is earning them the bonus.
@@ -93,6 +97,7 @@ pub struct Console {
     rail: MeshId,
     hole: MeshId,
     hole_light: MeshId,
+    level: MeshId,
     bezel: MeshId,
     lens: MeshId,
     plaque: MeshId,
@@ -163,6 +168,14 @@ impl Console {
         let mut hole_light = Mesh::new();
         hole_light.turned(Vec3::ZERO, &collar(HOLE - 0.12, 0.09, 0.42), lamp);
 
+        let mut level = Mesh::new();
+        level.turned(Vec3::ZERO, &collar(LEVEL, 0.09, 0.02), lamp);
+        for i in 0..4 {
+            let way = (Vec2::from_angle(i as f32 * std::f32::consts::FRAC_PI_2)).extend(0.0);
+            let size = way.abs() * 0.33 + Vec3::splat(0.07);
+            level.rounded_box(way * (LEVEL + 0.2), size, 0.02, lamp);
+        }
+
         let mut bezel = Mesh::new();
         bezel.turned(Vec3::ZERO, &collar(LENS + 0.62, 0.34, 0.26), bronze());
         bezel.turned(Vec3::ZERO, &collar(LENS + 0.30, 0.44, 0.44), brass());
@@ -195,6 +208,7 @@ impl Console {
             rail: renderer.add(rail),
             hole: renderer.add(hole),
             hole_light: renderer.add(hole_light),
+            level: renderer.add(level),
             bezel: renderer.add(bezel),
             lens: renderer.add(lens),
             plaque: renderer.add(plaque),
@@ -230,6 +244,15 @@ impl Console {
         let place = Mat4::from_scale_rotation_translation(Vec3::splat(SHIP), lean, at);
         let flicker = 1.0 + 0.16 * (t * 90.0).sin();
         let mut l = Lights::default();
+        if let (Some(level), false) = (shown.level, shown.asking) {
+            // As high as the ship, or it would look off its middle from here.
+            let ring = put(self.level, p.hole.extend(AFLOAT));
+            parts.push(shining(
+                ring,
+                tint * (0.35 + 0.65 * level),
+                0.6 + 0.5 * level,
+            ));
+        }
         if shown.ship.is_some() || shown.asking {
             hull(&self.ship, place, &shown.looks, tint, flicker, &mut parts);
             l.glows = flare(at, SHIP, &shown.looks);

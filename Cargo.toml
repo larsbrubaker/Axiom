@@ -33,10 +33,10 @@ gfg-net = { path = "../GFG-Engine/crates/gfg-net" }
 gfg-stamp = { path = "../GFG-Engine/crates/gfg-stamp" }
 gfg-page = { path = "../GFG-Engine/crates/gfg-page" }
 gfg-drive = { path = "../GFG-Engine/crates/gfg-drive" }
-agg-gui = { version = "0.9.0", default-features = false }
-agg-gui-wgpu = { version = "0.11.0", default-features = false }
-agg-gui-shell = { version = "0.11.0" }
-agg-gui-web-shell = { version = "0.10.0", default-features = false }
+agg-gui = { version = ">=0.9.0, <0.11", default-features = false }
+agg-gui-wgpu = { version = ">=0.11.0, <0.13", default-features = false }
+agg-gui-shell = { version = ">=0.11.0, <0.13" }
+agg-gui-web-shell = { version = ">=0.10.0, <0.12", default-features = false }
 glam = { version = "0.30", default-features = false, features = ["std"] }
 web-time = "1"
 serde_json = "1"

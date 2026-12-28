@@ -427,6 +427,7 @@ impl Controller {
             mode: self.face.mode,
             ship: self.face.ship,
             push: self.hand.0,
+            level: self.steering.lean().map(|l| l.level as f32),
             looks: self.looks,
             pressed: self.hand.1,
             holds: self.face.holds,

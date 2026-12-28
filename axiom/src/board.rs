@@ -5,6 +5,7 @@ use agg_gui::draw_ctx::DrawCtx;
 use agg_gui::Color;
 use gfg_drive::Steer;
 use gfg_pad::qr::QrCode;
+use gfg_toy::gauge;
 use glam::Vec2;
 
 use crate::brief::metal;
@@ -13,6 +14,7 @@ use crate::hud::{plate, text, unit, Button, CYAN, INK, PAPER, SHADE};
 use crate::mission::{Mission, MISSIONS};
 use crate::mode::Mode;
 use crate::run::{Action, Session};
+use crate::wire::Stage;
 
 /// How far up the picture the words and buttons begin, clear of the docks.
 const NAMED: f32 = 0.56;
@@ -435,6 +437,14 @@ pub fn thumbs(ctx: &mut dyn DrawCtx, session: &Session, size: Vec2, touch: bool)
         ctx.fill();
     };
     let hands = &session.hands;
+    // From the dock on: there a lean is what sets off.
+    let flies = session.stage() != Stage::Over && !session.net.watching;
+    if let Some(l) = hands.lean().filter(|_| touch && flies) {
+        // How the phone leans and where level is, in the corner a right thumb leaves clear.
+        let r = f64::from(size.min_element()) * 0.08;
+        gauge::dial(ctx, (r * 1.6, r * 1.6), r, (l.x, l.y), l.level, CYAN);
+        return;
+    }
     if let Some(pose) = hands.stick() {
         round(pose.centre, pose.radius, CYAN.with_alpha(0.16));
         round(pose.knob, pose.radius * 0.45, CYAN.with_alpha(0.45));
