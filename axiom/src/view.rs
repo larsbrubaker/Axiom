@@ -235,12 +235,12 @@ impl State {
             Some(c) => {
                 let all = c.buttons(self.size);
                 let press = all.iter().find(|b| b.holds(at)).map(|b| b.action);
-                press.map(|p| c.press(p)).is_some()
+                press.map(|p| c.press(p)).is_some() || c.tap(at)
             }
             None => {
                 let all = hud::buttons(&self.session, self.size, self.room());
                 let action = all.iter().find(|b| b.holds(at)).map(|b| b.action);
-                action.map(|a| self.act(a)).is_some()
+                action.map(|a| self.act(a)).is_some() || self.session.hands.tap(at)
             }
         };
         if !taken {
@@ -454,6 +454,27 @@ impl Widget for ArenaView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tap_on_the_dial_shorter_than_a_frame_makes_level_and_never_grabs() {
+        let state = State::share();
+        let mut s = state.borrow_mut();
+        s.quality = Quality::PHONE;
+        s.size = Vec2::new(844.0, 390.0);
+        let size = s.size;
+        s.act(Action::Steer(gfg_drive::Steer::Tilt));
+        let lean = |s: &mut State, x: f64| {
+            let hands = &mut s.session.hands;
+            hands.touch(&[], Some((x, 40.0)), size, 1.0 / 60.0);
+            (hands.commands(1)[0], hands.lean().expect("a lean"))
+        };
+        lean(&mut s, 0.0);
+        assert!(lean(&mut s, 12.0).1.x > 0.5);
+        let (at, _) = crate::hands::dial(size);
+        s.pressed(at);
+        assert!(s.spent.contains(&MOUSE), "it is no grab while it is held");
+        assert_eq!(lean(&mut s, 12.0).1.x, 0.0);
+    }
 
     #[test]
     fn a_phone_is_asked_how_it_steers_before_anyone_touches_it() {

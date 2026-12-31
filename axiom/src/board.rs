@@ -23,7 +23,7 @@ pub const STEERS: [(Steer, &str, &str); 3] = [
     (
         Steer::Tilt,
         "Tilt",
-        "Lean the phone to fly. Touch anywhere to grab.",
+        "Lean to fly, touch to grab. Tap the dial to recenter.",
     ),
     (
         Steer::Swipe,
@@ -452,9 +452,16 @@ pub fn thumbs(ctx: &mut dyn DrawCtx, session: &Session, size: Vec2, touch: bool)
     // From the dock on: there a lean is what sets off.
     let flies = session.stage() != Stage::Over && !session.net.watching;
     if let Some(l) = hands.lean().filter(|_| touch && flies) {
-        // How the phone leans and where level is, in the corner a right thumb leaves clear.
-        let r = f64::from(size.min_element()) * 0.08;
-        gauge::dial(ctx, (r * 1.6, r * 1.6), r, (l.x, l.y), l.level, CYAN);
+        // A tap on it is gfg-drive's to answer.
+        let (at, r) = crate::hands::dial(size);
+        gauge::dial(
+            ctx,
+            at.as_dvec2().into(),
+            r.into(),
+            (l.x, l.y),
+            l.level,
+            CYAN,
+        );
         return;
     }
     if let Some(pose) = hands.stick() {

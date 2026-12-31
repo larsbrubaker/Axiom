@@ -84,6 +84,14 @@ impl Places {
         size / 2.0 + at * size.y / self.high
     }
 
+    /// The porthole on a screen of `size`: its middle, and how far out the ship in it reaches, or
+    /// as near the lens as that is on a squarish screen.
+    pub fn porthole(&self, size: Vec2) -> (Vec2, f32) {
+        let clear = (self.hole.distance(self.lens) - LENS - 0.45) / 1.35;
+        let r = (TRAVEL + LEVEL).min(clear).max(0.0) * size.y / self.high;
+        (self.on_screen(self.hole, size), r)
+    }
+
     /// The button on a screen of `size`: its middle and radius.
     pub fn button(&self, size: Vec2) -> (Vec2, f32) {
         let r = (LENS + 0.45) * size.y / self.high;

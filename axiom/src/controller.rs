@@ -107,6 +107,11 @@ impl Controller {
         self.refused && self.steering.steer() == Steer::Tilt
     }
 
+    /// A finger came down at `at`: true if it was on the ship, and the phone is level as it is now.
+    pub fn tap(&mut self, at: Vec2) -> bool {
+        self.picked && self.steering.tap(at.x.into(), at.y.into())
+    }
+
     fn is_heard(&self) -> bool {
         self.pad.as_ref().is_none_or(Pad::is_heard)
     }
@@ -140,7 +145,9 @@ impl Controller {
             // Waiting for it would wait for ever: they pick again.
             self.picked = false;
         }
-        let button = places(size.x / size.y.max(1.0), false).button(size);
+        let places = places(size.x / size.y.max(1.0), false);
+        let button = places.button(size);
+        self.steering.dial = Some(circle(places.porthole(size)));
         self.hand = match (self.picked, self.held) {
             (false, _) => (Vec2::ZERO, false),
             (true, Some(held)) => held,
@@ -492,6 +499,10 @@ impl Controller {
                 wide,
                 PAPER,
             );
+            if !refused {
+                let how = "With tilt, tap your ship to recenter.";
+                text(ctx, how, (cx, y - 42.0 * u), 13.0 * u, wide, PAPER);
+            }
             return;
         }
         let p = places(size.x / size.y.max(1.0), false);
@@ -607,6 +618,42 @@ mod tests {
             assert!(phone.is_choosing());
             phone.foreign = true;
             assert!(!phone.is_choosing() && phone.trouble().is_some());
+        }
+    }
+
+    #[test]
+    fn a_tap_on_the_ship_makes_level_what_it_is_now_and_never_grabs() {
+        let size = Vec2::new(844.0, 390.0);
+        let mut phone = Controller::told(Face::default(), Some(Steer::Tilt));
+        let lean = |phone: &mut Controller, fingers: &[Finger], x: f64| {
+            phone.advance(0.02, 0.0, fingers, Some((x, 40.0)), size);
+            phone.hand
+        };
+        lean(&mut phone, &[], 0.0);
+        let (at, _) = places(size.x / size.y, false).porthole(size);
+        assert!(lean(&mut phone, &[], 12.0).0.x > 0.5);
+        // Held for some frames, and one too quick for a frame to see.
+        assert_eq!(
+            lean(&mut phone, &[Finger { id: 1, at }], 12.0),
+            (Vec2::ZERO, false)
+        );
+        assert!(lean(&mut phone, &[], 0.0).0.x < -0.5);
+        assert!(phone.tap(at));
+        assert_eq!(lean(&mut phone, &[], 0.0).0, Vec2::ZERO);
+        // The lens still grabs, on a screen of any shape.
+        for (x, y) in [
+            (844.0, 390.0),
+            (390.0, 844.0),
+            (1024.0, 768.0),
+            (800.0, 790.0),
+        ] {
+            let size = Vec2::new(x, y);
+            let p = places(size.x / size.y, false);
+            let ((lens, r), (hole, reach)) = (p.button(size), p.porthole(size));
+            assert!(
+                reach == 0.0 || lens.distance(hole) + 0.01 >= r + reach * 1.35,
+                "{size}: the ship takes the lens's fingers"
+            );
         }
     }
 

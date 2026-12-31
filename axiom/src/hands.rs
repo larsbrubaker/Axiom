@@ -50,6 +50,13 @@ pub fn corner(size: Vec2) -> (Vec2, f32) {
     (Vec2::new(size.x - r * 1.5, r * 1.6), r)
 }
 
+/// The dial that shows how the phone leans, on a screen of `size`: its middle and radius, in the
+/// corner a right thumb leaves clear.
+pub fn dial(size: Vec2) -> (Vec2, f32) {
+    let r = size.min_element() * 0.08;
+    (Vec2::splat(r * 1.6), r)
+}
+
 /// Fingers, as gfg-drive wants them.
 pub fn touches(fingers: &[Finger]) -> Vec<(u64, f64, f64)> {
     let one = |f: &Finger| (f.id, f.at.x.into(), f.at.y.into());
@@ -165,9 +172,15 @@ impl Hands {
         self.touch.1
     }
 
+    /// A finger came down at `at`: true if it was on the dial, and the phone is level as it is now.
+    pub fn tap(&mut self, at: Vec2) -> bool {
+        self.steering.tap(at.x.into(), at.y.into())
+    }
+
     /// This frame's fingers, on a screen of `size`, and the phone's lean.
     pub fn touch(&mut self, fingers: &[Finger], tilt: Option<(f64, f64)>, size: Vec2, dt: f32) {
         let button = self.picked.then(|| circle(corner(size)));
+        self.steering.dial = Some(circle(dial(size)));
         let size = (size.x.into(), size.y.into());
         let all = touches(fingers);
         let (way, button) = self.steering.read(&all, tilt, size, button, dt.into());
